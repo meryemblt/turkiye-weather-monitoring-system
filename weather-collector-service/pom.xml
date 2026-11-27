@@ -46,7 +46,18 @@
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-restclient</artifactId>
 </dependency>
-						
+
+<!-- RabbitMQ AMQP 0.9.1 -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-rabbitmq</artifactId>
+</dependency>
+
+<!-- Jackson JSON support -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-jackson</artifactId>
+</dependency>							
 	</dependencies>
 
 	<build>

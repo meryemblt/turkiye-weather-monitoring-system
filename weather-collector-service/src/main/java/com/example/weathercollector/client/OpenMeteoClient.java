@@ -74,14 +74,11 @@ public class OpenMeteoClient {
                                                 .build())
 
                                 .retrieve()
-
-                                .body(
-                                                new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
-                                                });
+                                .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
+                                });
 
                 if (responses == null ||
                                 responses.size() != provinces.size()) {
-
                         throw new IllegalStateException(
                                         "API response count does not match request count. " +
                                                         "Requested: " + provinces.size() +
