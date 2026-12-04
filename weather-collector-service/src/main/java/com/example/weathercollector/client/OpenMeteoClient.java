@@ -11,6 +11,8 @@ import org.springframework.web.client.RestClient;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import com.example.weathercollector.dto.IconEuMetadataDto;
+
 @Component
 public class OpenMeteoClient {
 
@@ -30,6 +32,8 @@ public class OpenMeteoClient {
                         "wind_gusts_10m";
 
         private final RestClient restClient;
+
+        private static final String ICON_EU_METADATA_PATH = "/data/dwd_icon_eu_native/static/meta.json";
 
         public OpenMeteoClient(RestClient.Builder restClientBuilder) {
                 this.restClient = restClientBuilder
@@ -87,5 +91,19 @@ public class OpenMeteoClient {
                 }
 
                 return responses;
+        }
+
+        public IconEuMetadataDto fetchIconEuMetadata() {
+
+                IconEuMetadataDto metadata = restClient.get()
+                                .uri(ICON_EU_METADATA_PATH)
+                                .retrieve()
+                                .body(IconEuMetadataDto.class);
+
+                if (metadata == null) {
+                        throw new IllegalStateException("ICON-EU metadata response is empty.");
+                }
+
+                return metadata;
         }
 }

@@ -44,6 +44,53 @@ services:
       timeout: 5s
       retries: 5
 
+  weather-persistence:
+    image: meteo-persistence:latest
+    build:
+      context: ./weather-persistence-service
+      dockerfile: Dockerfile
+    container_name: meteo-persistence
+    restart: unless-stopped
+
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: mantis
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: meteo_db
+      POSTGRES_USER: mantis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  weather-collector:
+    image: meteo-collector:latest
+    build:
+      context: ./weather-collector-service
+      dockerfile: Dockerfile
+    container_name: meteo-collector
+    restart: "no"
+
+    profiles:
+      - collector-run
+
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: mantis
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+        
 volumes:
   postgres_data:
   rabbitmq_data:

@@ -18,84 +18,83 @@ import java.util.concurrent.TimeoutException;
 @Component
 public class WeatherEventPublisher {
 
-    private static final Logger log = LoggerFactory.getLogger(WeatherEventPublisher.class);
+        private static final Logger log = LoggerFactory.getLogger(WeatherEventPublisher.class);
 
-    private static final String EXCHANGE = "weather.events";
+        private static final String EXCHANGE = "weather.events";
 
-    private static final String ROUTING_KEY = "weather.observation.created";
+        private static final String ROUTING_KEY = "weather.observation.created";
 
-    private static final int CONFIRM_TIMEOUT_SECONDS = 10;
+        private static final int CONFIRM_TIMEOUT_SECONDS = 10;
 
-    private final RabbitTemplate rabbitTemplate;
+        private final RabbitTemplate rabbitTemplate;
 
-    public WeatherEventPublisher(RabbitTemplate rabbitTemplate) {
-        this.rabbitTemplate = rabbitTemplate;
-    }
-
-    public void publish(WeatherObservationEvent event) {
-
-        if (event == null || event.eventId() == null) {
-            throw new IllegalArgumentException(
-                    "Weather event and event ID cannot be null.");
+        public WeatherEventPublisher(RabbitTemplate rabbitTemplate) {
+                this.rabbitTemplate = rabbitTemplate;
         }
 
-        CorrelationData correlationData = new CorrelationData(event.eventId().toString());
+        public void publish(WeatherObservationEvent event) {
 
-        MessagePostProcessor messagePostProcessor = message -> {
+                if (event == null || event.eventId() == null) {
+                        throw new IllegalArgumentException("Weather event and event ID cannot be null.");
+                }
 
-            message.getMessageProperties()
-                    .setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+                CorrelationData correlationData = new CorrelationData(event.eventId().toString());
 
-            return message;
-        };
+                MessagePostProcessor messagePostProcessor = message -> {
 
-        // 1. Publish JSON message
-        rabbitTemplate.convertAndSend(
-                EXCHANGE,
-                ROUTING_KEY,
-                event,
-                messagePostProcessor,
-                correlationData);
+                        message.getMessageProperties()
+                                        .setDeliveryMode(MessageDeliveryMode.PERSISTENT);
 
-        // 2. Wait for RabbitMQ publisher confirmation
-        try {
+                        return message;
+                };
 
-            var confirm = correlationData.getFuture()
-                    .get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                // 1. Publish JSON message
+                rabbitTemplate.convertAndSend(
+                                EXCHANGE,
+                                ROUTING_KEY,
+                                event,
+                                messagePostProcessor,
+                                correlationData);
 
-            // Check whether the message was returned
-            if (correlationData.getReturned() != null) {
-                throw new IllegalStateException(
-                        "RabbitMQ returned the message: "
-                                + correlationData.getReturned());
-            }
+                // 2. Wait for RabbitMQ publisher confirmation
+                try {
 
-            // Check broker acknowledgement
-            if (!confirm.isAck()) {
-                throw new IllegalStateException(
-                        "RabbitMQ rejected the message: "
-                                + confirm.getReason());
-            }
+                        var confirm = correlationData.getFuture()
+                                        .get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
-            log.info(
-                    "Weather event published successfully. Event ID: {}, Province: {}",
-                    event.eventId(),
-                    event.payload().province().name());
+                        // Check whether the message was returned
+                        if (correlationData.getReturned() != null) {
+                                throw new IllegalStateException(
+                                                "RabbitMQ returned the message: "
+                                                                + correlationData.getReturned());
+                        }
 
-        } catch (InterruptedException ex) {
+                        // Check broker acknowledgement
+                        if (!confirm.isAck()) {
+                                throw new IllegalStateException(
+                                                "RabbitMQ rejected the message: "
+                                                                + confirm.getReason());
+                        }
 
-            Thread.currentThread().interrupt();
+                        log.info(
+                                        "Weather event published successfully. Event ID: {}, Province: {}",
+                                        event.eventId(),
+                                        event.payload().province().name());
 
-            throw new IllegalStateException(
-                    "Interrupted while waiting for RabbitMQ confirmation.",
-                    ex);
+                } catch (InterruptedException ex) {
 
-        } catch (ExecutionException | TimeoutException ex) {
+                        Thread.currentThread().interrupt();
 
-            throw new IllegalStateException(
-                    "RabbitMQ publisher confirmation failed. Event ID: "
-                            + event.eventId(),
-                    ex);
+                        throw new IllegalStateException(
+                                        "Interrupted while waiting for RabbitMQ confirmation.",
+                                        ex);
+
+                } catch (ExecutionException | TimeoutException ex) {
+
+                        throw new IllegalStateException(
+                                        "RabbitMQ publisher confirmation failed. Event ID: "
+                                                        + event.eventId(),
+                                        ex);
+                }
         }
-    }
 }
