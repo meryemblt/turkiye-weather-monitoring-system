@@ -1,21 +1,29 @@
-# Türkiye Weather Monitoring System
+# Türkiye Weather Intelligence Platform
 
-A microservices-based weather monitoring system that collects current weather conditions and hourly forecasts for all 81 provinces of Türkiye using the Open-Meteo API.
+An AI-powered weather platform that collects, stores, and analyzes weather data for all 81 provinces of Türkiye.
 
-The project is designed to demonstrate an end-to-end data collection pipeline using Java, Spring Boot, RabbitMQ, PostgreSQL, and Docker.
+The project uses Java, Spring Boot, RabbitMQ, and PostgreSQL to build a reliable weather data pipeline. In the future, OpenSearch and Large Language Models (LLMs) will be added to help users explore weather data and ask questions using natural language.
 
 ## Project Overview
 
-The system is designed around two independent Spring Boot microservices:
+The main goal is not only to collect weather data but also to turn it into useful information.
 
-- **Weather Collector Service:** Collects weather data from Open-Meteo, processes API responses, validates the data, and publishes messages to RabbitMQ.
-- **Weather Persistence Service:** Consumes weather messages from RabbitMQ and stores the collected data in PostgreSQL.
+The system collects current weather conditions, hourly forecasts, and weather model data from the Open-Meteo API. The data is stored in PostgreSQL and will later be indexed in OpenSearch for faster search and analysis.
 
-The services communicate asynchronously through RabbitMQ rather than calling each other directly.
+An LLM-based assistant will use this data to understand user questions and provide clear, data-based answers.
+
+### Example Questions
+
+Users will be able to ask questions such as:
+
+- What is the weather like in Ankara today? Is rain expected?
+- I am traveling to Istanbul next week. What will the weather be like, and what should I pack?
+- How much rain did Tokat receive last month?
+- Which provinces had the highest temperatures last week?
 
 ## System Architecture
 
-### Target Architecture
+### Current Architecture
 
 ```mermaid
 flowchart TD
@@ -25,77 +33,108 @@ flowchart TD
     D --> E[(PostgreSQL)]
 ```
 
-### Current Infrastructure
+- **Weather Collector Service:** Collects weather data for all 81 provinces and sends it to RabbitMQ.
+- **RabbitMQ:** Transfers messages between services.
+- **Weather Persistence Service:** Receives weather messages and saves them in PostgreSQL.
+- **PostgreSQL:** Stores current weather, hourly forecasts, and model run information.
 
-Docker Compose currently defines two independent infrastructure services:
+### Planned AI Architecture
 
-- PostgreSQL 18
-- RabbitMQ 4 with Management Plugin
+```mermaid
+flowchart TD
+    A[Open-Meteo API] --> B[Weather Collector Service]
+    B --> C[RabbitMQ]
+    C --> D[Weather Persistence Service]
+    D --> E[(PostgreSQL)]
+    E --> F[OpenSearch Indexing]
+    F --> G[(OpenSearch)]
+    G --> H[LLM Service]
+    H --> I[User Questions and Answers]
+```
 
-The Java RabbitMQ integration and the persistence microservice are still under development.
+PostgreSQL will be the main data store. OpenSearch will make weather data easier to search and analyze. The LLM will use the retrieved data to understand questions and generate useful answers.
 
 ## Technologies
 
 | Technology | Purpose |
 |---|---|
 | Java 17 | Application development |
-| Spring Boot 4.2.0 | Microservice framework |
-| Maven | Dependency and build management |
-| Jackson 3 | JSON deserialization |
-| Spring RestClient | HTTP communication |
-| Spring AMQP | Planned RabbitMQ integration |
-| RabbitMQ 4 | Message broker |
+| Spring Boot 4.2.0 | Microservices |
+| Maven | Build management |
+| Spring RestClient | API requests |
+| Spring AMQP | RabbitMQ integration |
+| RabbitMQ 4 | Message communication |
 | PostgreSQL 18 | Data storage |
-| Spring Data JPA | Planned database access |
+| JDBC | Database access |
 | Docker | Containerization |
-| Docker Compose | Infrastructure management |
+| Docker Compose | Infrastructure setup |
+| OpenSearch | Planned search and analysis |
+| LLM | Planned natural language interaction |
 
 ## Implemented Features
 
 ### Weather Collector Service
 
-- Spring Boot application initialized.
-- Türkiye's 81 provinces loaded from a JSON resource.
-- Province information includes:
-  - Plate code
-  - Province name
-  - Latitude
-  - Longitude
-- Province data validation, including unique and complete plate codes.
-- Open-Meteo API integration using Spring RestClient.
-- Multi-location API requests for all 81 provinces.
-- Current weather and hourly forecast data collection.
-- JSON response mapping to Java DTOs.
-- Validation of response counts and hourly forecast arrays.
+- Spring Boot application setup.
+- Loading and validating Türkiye's 81 provinces.
+- Open-Meteo API integration.
+- Multi-location weather requests.
+- Current weather and hourly forecast collection.
+- JSON response mapping and validation.
+- ICON-EU model metadata retrieval.
+- Model run detection and availability checks.
+- Unit tests for model run detection.
 
-### Weather Parameters
+### Weather Persistence Service
 
-The collector retrieves the following 12 meteorological parameters:
+- Spring Boot application setup.
+- RabbitMQ consumer integration.
+- Shared JSON message structure between services.
+- PostgreSQL database integration.
+- Tables for weather events, current weather, and hourly forecasts.
+- Transactional data saving.
+- Duplicate event handling.
+- Repository integration tests.
+- Model run tracking table and database constraints.
 
-1. `temperature_2m`
-2. `relative_humidity_2m`
-3. `apparent_temperature`
-4. `precipitation`
-5. `rain`
-6. `snowfall`
-7. `weather_code`
-8. `cloud_cover`
-9. `pressure_msl`
-10. `wind_speed_10m`
-11. `wind_direction_10m`
-12. `wind_gusts_10m`
+### Collected Weather Data
 
-Current weather data is represented using individual values, while hourly forecast data is represented using lists of values.
+The system collects 12 weather parameters:
 
-The current configuration requests 24 hours of hourly forecast data.
+- Temperature
+- Relative humidity
+- Apparent temperature
+- Precipitation and rain
+- Snowfall
+- Weather code
+- Cloud cover
+- Atmospheric pressure
+- Wind speed and direction
+- Wind gusts
 
-### Infrastructure
+The current API test configuration requests 24 hours of hourly forecast data.
 
-- PostgreSQL container configured with Docker Compose.
-- RabbitMQ container configured with Docker Compose.
-- Persistent Docker volumes for both services.
-- Health checks for infrastructure services.
-- Environment variables used for database and broker credentials.
+## Database Structure
+
+The current database includes:
+
+- `weather_event`: Weather event information.
+- `current_weather`: Current weather data.
+- `hourly_forecast`: Hourly forecast data.
+- `model_run_ingestion`: Model run status and data collection progress.
+
+Historical forecast data will be preserved to support future weather comparisons and analysis.
+
+## Planned Features
+
+- Automate weather collection for all 81 provinces.
+- Complete model run tracking and retry management.
+- Ensure all province data is saved successfully.
+- Add more integration and end-to-end tests.
+- Integrate OpenSearch for weather data indexing and search.
+- Analyze historical weather data and forecast changes.
+- Integrate an LLM for natural language questions.
+- Build an API and user interface for the weather assistant.
 
 ## Project Structure
 
@@ -103,44 +142,19 @@ The current configuration requests 24 hours of hourly forecast data.
 open-meteo/
 │
 ├── README.md
-├── .gitignore
 ├── .env.example
 ├── docker-compose.yml
 │
-└── weather-collector-service/
-    ├── pom.xml
-    ├── mvnw
-    ├── mvnw.cmd
-    ├── .mvn/
-    │   └── wrapper/
-    │       └── maven-wrapper.properties
-    │
+├── weather-collector-service/
+│   └── src/
+│
+└── weather-persistence-service/
     └── src/
-        └── main/
-            ├── java/
-            │   └── com/example/weathercollector/
-            │       ├── WeatherCollectorServiceApplication.java
-            │       ├── OpenMeteoApiTestRunner.java
-            │       ├── client/
-            │       │   └── OpenMeteoClient.java
-            │       ├── dto/
-            │       │   ├── OpenMeteoResponse.java
-            │       │   ├── CurrentWeatherDto.java
-            │       │   └── HourlyWeatherDto.java
-            │       └── province/
-            │           ├── Province.java
-            │           ├── ProvinceLoader.java
-            │           └── ProvinceStartupCheck.java
-            │
-            └── resources/
-                ├── application.properties
-                └── data/
-                    └── provinces.json
 ```
 
 ## Getting Started
 
-### Prerequisites
+### Requirements
 
 - Java 17
 - Docker
@@ -151,105 +165,60 @@ open-meteo/
 
 ```bash
 git clone https://github.com/<YOUR_GITHUB_USERNAME>/turkiye-weather-monitoring-system.git
-
 cd turkiye-weather-monitoring-system
 ```
 
 ### 2. Configure Environment Variables
 
-Create your local environment file:
-
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` and define your own passwords:
+Set your database and RabbitMQ passwords in `.env`:
 
 ```env
 POSTGRES_PASSWORD=your_postgres_password
 RABBITMQ_PASSWORD=your_rabbitmq_password
 ```
 
-**Never commit the real `.env` file to GitHub.**
+**Never commit your real `.env` file to GitHub.**
 
-### 3. Start Infrastructure Services
+### 3. Start Infrastructure
 
 ```bash
 docker compose up -d
-```
-
-Check container status:
-
-```bash
 docker compose ps
 ```
 
-### 4. Access Services
+### 4. Run the Services
 
-| Service | Address |
-|---|---|
-| PostgreSQL | localhost:5432 |
-| RabbitMQ AMQP | localhost:5672 |
-| RabbitMQ Management | http://localhost:15672 |
-
-RabbitMQ Management credentials are configured through the environment variables.
-
-The default username configured by Docker Compose is `mantis`.
-
-### 5. Run Weather Collector Service
+Run each service in a separate terminal:
 
 ```bash
 cd weather-collector-service
-
-./mvnw clean spring-boot:run
+./mvnw spring-boot:run
 ```
 
-The current development implementation uses a temporary startup test runner to collect and validate weather data.
+```bash
+cd weather-persistence-service
+./mvnw spring-boot:run
+```
 
-An active internet connection is required to access the Open-Meteo API.
-
-## Planned Features
-
-The following features are part of the development roadmap and have not yet been implemented:
-
-- RabbitMQ message contract and message DTOs.
-- JSON serialization and deserialization tests.
-- Topic Exchange, routing keys, queues, and bindings.
-- Weather message publisher.
-- Publisher confirms and persistent messages.
-- Weather Persistence Service.
-- RabbitMQ message consumers.
-- PostgreSQL entity and repository implementations.
-- Database transactions and idempotency.
-- Message acknowledgement, retry, and Dead Letter Queue.
-- Automated data collection with scheduled tasks.
-- Integration and end-to-end tests.
-- Architecture and development documentation.
-
-## Planned Database Structure
-
-The current database design includes the following planned tables:
-
-- `provinces`
-- `current_weather`
-- `forecast_runs`
-- `hourly_forecast`
-
-Historical forecast runs are intended to be preserved to support comparisons between forecast versions.
+An active internet connection is required to collect weather data from Open-Meteo.
 
 ## Development Status
 
 The project is under active development.
 
-The Weather Collector Service successfully retrieves current weather and 24-hour forecasts for all 81 provinces of Türkiye.
+The weather collection and persistence infrastructure has been established. The Collector Service retrieves weather data and ICON-EU model metadata, while the Persistence Service stores weather events in PostgreSQL.
 
-The Docker infrastructure for PostgreSQL and RabbitMQ is configured separately. Application-level messaging and persistence integration are the next development milestones.
+The model run tracking workflow is currently being developed. OpenSearch integration, weather analytics, and the LLM-based assistant are planned for future stages.
 
 ## Data Sources
 
-Weather data is provided by the [Open-Meteo API](https://open-meteo.com/).
-
-The source and licensing information for the province coordinate dataset should be documented before the first public release.
+- [Open-Meteo API](https://open-meteo.com/)
+- DWD ICON-EU weather model
+- Türkiye province coordinate dataset (source and license information to be added).
 
 ## License
 
