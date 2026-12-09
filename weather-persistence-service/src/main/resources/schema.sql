@@ -14,7 +14,11 @@ CREATE TABLE IF NOT EXISTS weather_event (
     occurred_at TIMESTAMPTZ NOT NULL,
 
     source VARCHAR(100) NOT NULL,
+    
+    model_name VARCHAR(50),
 
+    run_initialisation_time TIMESTAMPTZ,
+    
     received_at TIMESTAMPTZ NOT NULL
         DEFAULT CURRENT_TIMESTAMP,
 
@@ -44,6 +48,12 @@ CREATE TABLE IF NOT EXISTS weather_event (
     current_units JSONB,
 
     hourly_units JSONB
+
+    CONSTRAINT chk_weather_event_model_run_pair CHECK (
+        (model_name IS NULL AND run_initialisation_time IS NULL)
+        OR
+        (model_name IS NOT NULL AND run_initialisation_time IS NOT NULL)
+)
 );
 
 
@@ -137,6 +147,116 @@ CREATE TABLE IF NOT EXISTS hourly_forecast (
 
 
 -- ==========================================
+-- 4. MODEL RUN INGESTION
+-- ==========================================
+
+CREATE TABLE IF NOT EXISTS model_run_ingestion (
+
+    id BIGSERIAL PRIMARY KEY,
+
+    model_name VARCHAR(50) NOT NULL,
+
+    run_initialisation_time TIMESTAMPTZ NOT NULL,
+
+    available_at TIMESTAMPTZ NOT NULL,
+
+    safe_to_fetch_at TIMESTAMPTZ NOT NULL,
+
+    status VARCHAR(30) NOT NULL,
+
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+
+    next_retry_at TIMESTAMPTZ,
+
+    expected_province_count SMALLINT NOT NULL DEFAULT 81,
+
+    persisted_province_count SMALLINT NOT NULL DEFAULT 0,
+
+    last_error TEXT,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    persisted_at TIMESTAMPTZ,
+
+    CONSTRAINT uq_model_run
+        UNIQUE (model_name, run_initialisation_time),
+
+    CONSTRAINT chk_expected_province_count
+        CHECK (expected_province_count = 81),
+
+    CONSTRAINT chk_persisted_at
+        CHECK (
+            (status = 'PERSISTED' AND persisted_at IS NOT NULL)
+            OR
+            (status <> 'PERSISTED' AND persisted_at IS NULL)
+        ),
+
+    CONSTRAINT chk_persisted_status
+        CHECK (
+            status <> 'PERSISTED'
+            OR persisted_province_count = expected_province_count
+        ),
+
+    CONSTRAINT chk_attempt_count
+        CHECK (attempt_count >= 0),
+
+    CONSTRAINT chk_persisted_province_count
+        CHECK (
+            persisted_province_count >= 0
+            AND persisted_province_count <= expected_province_count
+        ),
+
+    CONSTRAINT chk_model_run_status
+        CHECK (
+            status IN (
+                'DISCOVERED',
+                'WAITING_FOR_AVAILABILITY',
+                'FETCHING',
+                'RETRY_WAIT',
+                'PERSISTED',
+                'FAILED'
+            )
+        )
+);
+
+-- ==========================================
+-- 5. MODEL RUN PROVINCE INGESTION
+-- ==========================================
+
+CREATE TABLE IF NOT EXISTS model_run_province_ingestion (
+
+    model_name VARCHAR(50) NOT NULL,
+
+    run_initialisation_time TIMESTAMPTZ NOT NULL,
+
+    plate_code SMALLINT NOT NULL,
+
+    province_name VARCHAR(100) NOT NULL,
+
+    persisted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT pk_model_run_province_ingestion
+        PRIMARY KEY (
+            model_name,
+            run_initialisation_time,
+            plate_code
+        ),
+
+    CONSTRAINT chk_model_run_province_plate_code
+        CHECK (plate_code BETWEEN 1 AND 81),
+
+    CONSTRAINT fk_model_run_province_ingestion_run
+        FOREIGN KEY (model_name, run_initialisation_time)
+        REFERENCES model_run_ingestion (
+            model_name,
+            run_initialisation_time
+        )
+        ON DELETE CASCADE
+);
+
+-- ==========================================
 -- 4. INDEXES
 -- ==========================================
 
@@ -148,3 +268,10 @@ CREATE INDEX IF NOT EXISTS idx_current_weather_observed_at
 
 CREATE INDEX IF NOT EXISTS idx_hourly_forecast_time
     ON hourly_forecast (forecast_time);
+
+-- Model run indexes
+CREATE INDEX IF NOT EXISTS idx_model_run_ingestion_initialisation
+    ON model_run_ingestion (model_name, run_initialisation_time DESC);
+
+CREATE INDEX IF NOT EXISTS idx_model_run_ingestion_status
+    ON model_run_ingestion (status, next_retry_at);

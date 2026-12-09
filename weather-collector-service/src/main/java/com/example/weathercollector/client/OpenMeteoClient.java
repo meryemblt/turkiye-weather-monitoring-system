@@ -1,4 +1,3 @@
-
 package com.example.weathercollector.client;
 
 import com.example.weathercollector.dto.OpenMeteoResponse;
@@ -45,8 +44,7 @@ public class OpenMeteoClient {
                         List<Province> provinces) {
 
                 if (provinces == null || provinces.isEmpty()) {
-                        throw new IllegalArgumentException(
-                                        "Province list cannot be empty.");
+                        throw new IllegalArgumentException("Province list cannot be empty.");
                 }
 
                 String latitudes = provinces.stream()
@@ -81,15 +79,12 @@ public class OpenMeteoClient {
                                 .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
                                 });
 
-                if (responses == null ||
-                                responses.size() != provinces.size()) {
-                        throw new IllegalStateException(
-                                        "API response count does not match request count. " +
-                                                        "Requested: " + provinces.size() +
-                                                        ", Received: " +
-                                                        (responses == null ? 0 : responses.size()));
+                if (responses == null || responses.size() != provinces.size()) {
+                        throw new IllegalStateException("API response count does not match request count. " +
+                                        "Requested: " + provinces.size() +
+                                        ", Received: " +
+                                        (responses == null ? 0 : responses.size()));
                 }
-
                 return responses;
         }
 

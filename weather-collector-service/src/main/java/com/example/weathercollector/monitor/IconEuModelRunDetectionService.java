@@ -24,6 +24,18 @@ public class IconEuModelRunDetectionService {
         this.modelRunMonitor = modelRunMonitor;
     }
 
+    public Optional<ModelRunCandidate> checkForNewRun(
+            Instant lastDiscoveredRun) {
+
+        // 1. Fetch ICON-EU metadata
+        IconEuMetadataDto metadata = openMeteoClient.fetchIconEuMetadata();
+
+        // 2. Check whether a new model run was discovered
+        return modelRunMonitor.findNewRun(
+                metadata,
+                lastDiscoveredRun);
+    }
+
     public Optional<ModelRunCandidate> checkForReadyRun(
             Instant lastProcessedRun,
             Instant now) {

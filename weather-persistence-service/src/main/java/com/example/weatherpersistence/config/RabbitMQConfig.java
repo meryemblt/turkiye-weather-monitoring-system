@@ -34,6 +34,14 @@ public class RabbitMQConfig {
 
     private static final String WEATHER_FAILED_ROUTING_KEY = "weather.observation.failed";
 
+    private static final String MODEL_RUN_DISCOVERED_ROUTING_KEY = "model.run.discovered";
+
+    public static final String MODEL_RUN_INGESTION_QUEUE = "model.run.ingestion.queue";
+
+    private static final String MODEL_RUN_INGESTION_DLQ = "model.run.ingestion.dlq";
+
+    private static final String MODEL_RUN_FAILED_ROUTING_KEY = "model.run.failed";
+
     // Main Exchange
     @Bean
     public TopicExchange weatherEventsExchange() {
@@ -106,5 +114,37 @@ public class RabbitMQConfig {
     @Bean
     public MessageConverter jacksonMessageConverter() {
         return new JacksonJsonMessageConverter();
+    }
+
+    @Bean
+    public Queue modelRunIngestionQueue() {
+        return QueueBuilder
+                .durable(MODEL_RUN_INGESTION_QUEUE)
+                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
+                .deadLetterRoutingKey(MODEL_RUN_FAILED_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue modelRunIngestionDlq() {
+        return QueueBuilder
+                .durable(MODEL_RUN_INGESTION_DLQ)
+                .build();
+    }
+
+    @Bean
+    public Binding modelRunIngestionBinding() {
+        return BindingBuilder
+                .bind(modelRunIngestionQueue())
+                .to(weatherEventsExchange())
+                .with(MODEL_RUN_DISCOVERED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding modelRunDeadLetterBinding() {
+        return BindingBuilder
+                .bind(modelRunIngestionDlq())
+                .to(weatherDeadExchange())
+                .with(MODEL_RUN_FAILED_ROUTING_KEY);
     }
 }
