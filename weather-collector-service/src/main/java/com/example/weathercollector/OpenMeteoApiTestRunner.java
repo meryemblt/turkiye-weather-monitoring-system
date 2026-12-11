@@ -9,6 +9,7 @@ import com.example.weathercollector.province.Province;
 import com.example.weathercollector.province.ProvinceLoader;
 
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -18,6 +19,7 @@ import com.example.weathercollector.messaging.mapper.WeatherEventMapper;
 import com.example.weathercollector.messaging.publisher.WeatherEventPublisher;
 
 @Component
+@Profile("manual-api-test")
 public class OpenMeteoApiTestRunner implements CommandLineRunner {
 
         private final ProvinceLoader provinceLoader;
@@ -161,137 +163,84 @@ public class OpenMeteoApiTestRunner implements CommandLineRunner {
                 }
 
                 if (values.size() != expectedSize) {
-                        throw new IllegalStateException(
-                                        fieldName + " has an unexpected length for " +
-                                                        province.getName() +
-                                                        ". Expected: " + expectedSize +
-                                                        ", Received: " + values.size());
+                        throw new IllegalStateException(fieldName + " has an unexpected length for "
+                                        + province.getName() + ". Expected: " + expectedSize + ", Received: "
+                                        + values.size());
                 }
         }
 
-        private void printWeather(
-                        Province province,
-                        OpenMeteoResponse response) {
+        private void printWeather(Province province, OpenMeteoResponse response) {
 
                 CurrentWeatherDto current = response.getCurrent();
                 HourlyWeatherDto hourly = response.getHourly();
 
-                System.out.println(
-                                "\n========================================");
+                System.out.println("\n========================================");
 
-                System.out.println(
-                                "Province: " + province.getName());
+                System.out.println("Province: " + province.getName());
 
-                System.out.println(
-                                "Requested coordinates: " +
-                                                province.getLatitude() + ", " +
-                                                province.getLongitude());
+                System.out.println("Requested coordinates: " + province.getLatitude() + ", " + province.getLongitude());
 
-                System.out.println(
-                                "Response grid coordinates: " +
-                                                response.getLatitude() + ", " +
-                                                response.getLongitude());
+                System.out.println("Response grid coordinates: " + response.getLatitude() + ", "
+                                + response.getLongitude());
 
-                System.out.println(
-                                "Timezone: " + response.getTimezone());
+                System.out.println("Timezone: " + response.getTimezone());
 
                 System.out.println("\n--- CURRENT WEATHER ---");
 
                 System.out.println("Time: " + current.getTime());
 
-                System.out.println(
-                                "Temperature: " +
-                                                current.getTemperature2m() + " °C");
+                System.out.println("Temperature: " + current.getTemperature2m() + " °C");
 
-                System.out.println(
-                                "Humidity: " +
-                                                current.getRelativeHumidity2m() + " %");
+                System.out.println("Humidity: " + current.getRelativeHumidity2m() + " %");
 
-                System.out.println(
-                                "Apparent temperature: " +
-                                                current.getApparentTemperature() + " °C");
+                System.out.println("Apparent temperature: " + current.getApparentTemperature() + " °C");
 
-                System.out.println(
-                                "Precipitation: " +
-                                                current.getPrecipitation() + " mm");
+                System.out.println("Precipitation: " + current.getPrecipitation() + " mm");
 
-                System.out.println(
-                                "Rain: " + current.getRain() + " mm");
+                System.out.println("Rain: " + current.getRain() + " mm");
 
-                System.out.println(
-                                "Snowfall: " + current.getSnowfall() + " cm");
+                System.out.println("Snowfall: " + current.getSnowfall() + " cm");
 
-                System.out.println(
-                                "Weather code: " + current.getWeatherCode());
+                System.out.println("Weather code: " + current.getWeatherCode());
 
-                System.out.println(
-                                "Cloud cover: " + current.getCloudCover() + " %");
+                System.out.println("Cloud cover: " + current.getCloudCover() + " %");
 
-                System.out.println(
-                                "Pressure: " + current.getPressureMsl() + " hPa");
+                System.out.println("Pressure: " + current.getPressureMsl() + " hPa");
 
-                System.out.println(
-                                "Wind speed: " + current.getWindSpeed10m() + " km/h");
+                System.out.println("Wind speed: " + current.getWindSpeed10m() + " km/h");
 
-                System.out.println(
-                                "Wind direction: " +
-                                                current.getWindDirection10m() + "°");
+                System.out.println("Wind direction: " + current.getWindDirection10m() + "°");
 
-                System.out.println(
-                                "Wind gusts: " + current.getWindGusts10m() + " km/h");
+                System.out.println("Wind gusts: " + current.getWindGusts10m() + " km/h");
 
                 System.out.println("\n--- HOURLY FORECAST ---");
 
-                System.out.println(
-                                "Hourly forecast count: " + hourly.getTime().size());
+                System.out.println("Hourly forecast count: " + hourly.getTime().size());
 
                 int first = 0;
 
-                System.out.println(
-                                "First forecast time: " + hourly.getTime().get(first));
+                System.out.println("First forecast time: " + hourly.getTime().get(first));
 
-                System.out.println(
-                                "Temperature: " +
-                                                hourly.getTemperature2m().get(first));
+                System.out.println("Temperature: " + hourly.getTemperature2m().get(first));
 
-                System.out.println(
-                                "Humidity: " +
-                                                hourly.getRelativeHumidity2m().get(first));
+                System.out.println("Humidity: " + hourly.getRelativeHumidity2m().get(first));
 
-                System.out.println(
-                                "Apparent temperature: " +
-                                                hourly.getApparentTemperature().get(first));
+                System.out.println("Apparent temperature: " + hourly.getApparentTemperature().get(first));
 
-                System.out.println(
-                                "Precipitation: " +
-                                                hourly.getPrecipitation().get(first));
+                System.out.println("Precipitation: " + hourly.getPrecipitation().get(first));
 
-                System.out.println(
-                                "Weather code: " +
-                                                hourly.getWeatherCode().get(first));
+                System.out.println("Weather code: " + hourly.getWeatherCode().get(first));
 
-                System.out.println(
-                                "Cloud cover: " +
-                                                hourly.getCloudCover().get(first));
+                System.out.println("Cloud cover: " + hourly.getCloudCover().get(first));
 
-                System.out.println(
-                                "Pressure: " +
-                                                hourly.getPressureMsl().get(first));
+                System.out.println("Pressure: " + hourly.getPressureMsl().get(first));
 
-                System.out.println(
-                                "Wind speed: " +
-                                                hourly.getWindSpeed10m().get(first));
+                System.out.println("Wind speed: " + hourly.getWindSpeed10m().get(first));
 
-                System.out.println(
-                                "Wind direction: " +
-                                                hourly.getWindDirection10m().get(first));
+                System.out.println("Wind direction: " + hourly.getWindDirection10m().get(first));
 
-                System.out.println(
-                                "Wind gusts: " +
-                                                hourly.getWindGusts10m().get(first));
+                System.out.println("Wind gusts: " + hourly.getWindGusts10m().get(first));
 
-                System.out.println(
-                                "All hourly arrays have " +
-                                                hourly.getTime().size() + " elements.");
+                System.out.println("All hourly arrays have " + hourly.getTime().size() + " elements.");
         }
 }

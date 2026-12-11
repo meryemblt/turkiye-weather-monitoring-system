@@ -15,8 +15,6 @@ CREATE TABLE IF NOT EXISTS weather_event (
 
     source VARCHAR(100) NOT NULL,
     
-    model_name VARCHAR(50),
-
     run_initialisation_time TIMESTAMPTZ,
     
     received_at TIMESTAMPTZ NOT NULL
@@ -49,11 +47,6 @@ CREATE TABLE IF NOT EXISTS weather_event (
 
     hourly_units JSONB
 
-    CONSTRAINT chk_weather_event_model_run_pair CHECK (
-        (model_name IS NULL AND run_initialisation_time IS NULL)
-        OR
-        (model_name IS NOT NULL AND run_initialisation_time IS NOT NULL)
-)
 );
 
 
@@ -154,8 +147,6 @@ CREATE TABLE IF NOT EXISTS model_run_ingestion (
 
     id BIGSERIAL PRIMARY KEY,
 
-    model_name VARCHAR(50) NOT NULL,
-
     run_initialisation_time TIMESTAMPTZ NOT NULL,
 
     available_at TIMESTAMPTZ NOT NULL,
@@ -163,6 +154,8 @@ CREATE TABLE IF NOT EXISTS model_run_ingestion (
     safe_to_fetch_at TIMESTAMPTZ NOT NULL,
 
     status VARCHAR(30) NOT NULL,
+
+    active_request_id UUID,
 
     attempt_count INTEGER NOT NULL DEFAULT 0,
 
@@ -181,7 +174,7 @@ CREATE TABLE IF NOT EXISTS model_run_ingestion (
     persisted_at TIMESTAMPTZ,
 
     CONSTRAINT uq_model_run
-        UNIQUE (model_name, run_initialisation_time),
+        UNIQUE (run_initialisation_time),
 
     CONSTRAINT chk_expected_province_count
         CHECK (expected_province_count = 81),
@@ -222,41 +215,6 @@ CREATE TABLE IF NOT EXISTS model_run_ingestion (
 );
 
 -- ==========================================
--- 5. MODEL RUN PROVINCE INGESTION
--- ==========================================
-
-CREATE TABLE IF NOT EXISTS model_run_province_ingestion (
-
-    model_name VARCHAR(50) NOT NULL,
-
-    run_initialisation_time TIMESTAMPTZ NOT NULL,
-
-    plate_code SMALLINT NOT NULL,
-
-    province_name VARCHAR(100) NOT NULL,
-
-    persisted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT pk_model_run_province_ingestion
-        PRIMARY KEY (
-            model_name,
-            run_initialisation_time,
-            plate_code
-        ),
-
-    CONSTRAINT chk_model_run_province_plate_code
-        CHECK (plate_code BETWEEN 1 AND 81),
-
-    CONSTRAINT fk_model_run_province_ingestion_run
-        FOREIGN KEY (model_name, run_initialisation_time)
-        REFERENCES model_run_ingestion (
-            model_name,
-            run_initialisation_time
-        )
-        ON DELETE CASCADE
-);
-
--- ==========================================
 -- 4. INDEXES
 -- ==========================================
 
@@ -270,8 +228,10 @@ CREATE INDEX IF NOT EXISTS idx_hourly_forecast_time
     ON hourly_forecast (forecast_time);
 
 -- Model run indexes
-CREATE INDEX IF NOT EXISTS idx_model_run_ingestion_initialisation
-    ON model_run_ingestion (model_name, run_initialisation_time DESC);
-
 CREATE INDEX IF NOT EXISTS idx_model_run_ingestion_status
     ON model_run_ingestion (status, next_retry_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_weather_event_forecast_run_province
+    ON weather_event (run_initialisation_time, plate_code)
+    WHERE event_type = 'weather.forecast.created'
+      AND run_initialisation_time IS NOT NULL;

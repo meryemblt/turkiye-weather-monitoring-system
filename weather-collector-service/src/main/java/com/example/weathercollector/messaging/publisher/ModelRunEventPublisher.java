@@ -73,9 +73,8 @@ public class ModelRunEventPublisher {
             }
 
             log.info(
-                    "Model run event published successfully. Event ID: {}, Model: {}, Run: {}",
+                    "Model run event published successfully. Event ID: {}, Run: {}",
                     event.eventId(),
-                    event.modelName(),
                     event.runInitialisationTime());
 
         } catch (InterruptedException ex) {

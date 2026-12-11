@@ -28,8 +28,6 @@ public class IconEuModelRunScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(IconEuModelRunScheduler.class);
 
-    private static final String MODEL_NAME = "dwd_icon_eu";
-
     private final IconEuModelRunDetectionService detectionService;
     private final ModelRunEventPublisher eventPublisher;
 
@@ -61,7 +59,6 @@ public class IconEuModelRunScheduler {
             // 2. Create model run event
             ModelRunDiscoveredEvent event = new ModelRunDiscoveredEvent(
                     UUID.randomUUID(),
-                    MODEL_NAME,
                     run.runInitialisationTime(),
                     run.availableAt(),
                     run.safeToFetchAt());

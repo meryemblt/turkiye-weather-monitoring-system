@@ -5,7 +5,6 @@ import java.util.UUID;
 
 public record ModelRunDiscoveredEvent(
         UUID eventId,
-        String modelName,
         Instant runInitialisationTime,
         Instant availableAt,
         Instant safeToFetchAt

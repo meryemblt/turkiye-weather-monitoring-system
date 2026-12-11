@@ -42,8 +42,7 @@ public class WeatherEventPublisher {
 
                 MessagePostProcessor messagePostProcessor = message -> {
 
-                        message.getMessageProperties()
-                                        .setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+                        message.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT);
 
                         return message;
                 };
@@ -58,26 +57,21 @@ public class WeatherEventPublisher {
 
                 // 2. Wait for RabbitMQ publisher confirmation
                 try {
-
-                        var confirm = correlationData.getFuture()
-                                        .get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                        var confirm = correlationData.getFuture().get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
                         // Check whether the message was returned
                         if (correlationData.getReturned() != null) {
                                 throw new IllegalStateException(
-                                                "RabbitMQ returned the message: "
-                                                                + correlationData.getReturned());
+                                                "RabbitMQ returned the message: " + correlationData.getReturned());
                         }
 
                         // Check broker acknowledgement
                         if (!confirm.isAck()) {
                                 throw new IllegalStateException(
-                                                "RabbitMQ rejected the message: "
-                                                                + confirm.getReason());
+                                                "RabbitMQ rejected the message: " + confirm.getReason());
                         }
 
-                        log.info(
-                                        "Weather event published successfully. Event ID: {}, Province: {}",
+                        log.info("Weather event published successfully. Event ID: {}, Province: {}",
                                         event.eventId(),
                                         event.payload().province().name());
 
@@ -90,11 +84,8 @@ public class WeatherEventPublisher {
                                         ex);
 
                 } catch (ExecutionException | TimeoutException ex) {
-
                         throw new IllegalStateException(
-                                        "RabbitMQ publisher confirmation failed. Event ID: "
-                                                        + event.eventId(),
-                                        ex);
+                                        "RabbitMQ publisher confirmation failed. Event ID: " + event.eventId(), ex);
                 }
         }
 }

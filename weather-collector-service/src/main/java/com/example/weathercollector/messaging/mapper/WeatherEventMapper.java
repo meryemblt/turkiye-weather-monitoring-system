@@ -4,6 +4,10 @@ import com.example.weathercollector.dto.CurrentWeatherDto;
 import com.example.weathercollector.dto.HourlyWeatherDto;
 import com.example.weathercollector.dto.OpenMeteoResponse;
 import com.example.weathercollector.messaging.dto.ProvinceInfo;
+import com.example.weathercollector.messaging.dto.CurrentWeatherEvent;
+import com.example.weathercollector.messaging.dto.CurrentWeatherPayload;
+import com.example.weathercollector.messaging.dto.ForecastWeatherEvent;
+import com.example.weathercollector.messaging.dto.ForecastWeatherPayload;
 import com.example.weathercollector.messaging.dto.WeatherObservationEvent;
 import com.example.weathercollector.messaging.dto.WeatherObservationPayload;
 import com.example.weathercollector.messaging.dto.WeatherRecord;
@@ -19,6 +23,76 @@ import java.util.stream.IntStream;
 @Component
 public class WeatherEventMapper {
 
+    public CurrentWeatherEvent toCurrentEvent(
+            Province province,
+            OpenMeteoResponse response) {
+
+        validateProvinceAndResponse(province, response);
+        if (response.getCurrent() == null || response.getTimezone() == null) {
+            throw new IllegalStateException("Incomplete current weather response for " + province.getName());
+        }
+
+        CurrentWeatherPayload payload = new CurrentWeatherPayload(
+                provinceInfo(province),
+                response.getLatitude(),
+                response.getLongitude(),
+                response.getElevation(),
+                response.getGenerationtimeMs(),
+                response.getTimezone(),
+                response.getTimezoneAbbreviation(),
+                response.getUtcOffsetSeconds(),
+                mapCurrentWeather(response.getCurrent()),
+                response.getCurrentUnits());
+
+        return new CurrentWeatherEvent(
+                UUID.randomUUID(),
+                "weather.current.created",
+                1,
+                Instant.now(),
+                "weather-collector-service",
+                payload);
+    }
+
+    public ForecastWeatherEvent toForecastEvent(
+            Province province,
+            OpenMeteoResponse response,
+            Instant runInitialisationTime,
+            UUID requestId) {
+
+        validateProvinceAndResponse(province, response);
+        if (runInitialisationTime == null) {
+            throw new IllegalArgumentException("Forecast run initialisation time cannot be null.");
+        }
+        if (requestId == null) {
+            throw new IllegalArgumentException("Forecast request ID cannot be null.");
+        }
+        if (response.getHourly() == null || response.getTimezone() == null) {
+            throw new IllegalStateException("Incomplete hourly forecast response for " + province.getName());
+        }
+
+        ForecastWeatherPayload payload = new ForecastWeatherPayload(
+                provinceInfo(province),
+                response.getLatitude(),
+                response.getLongitude(),
+                response.getElevation(),
+                response.getGenerationtimeMs(),
+                response.getTimezone(),
+                response.getTimezoneAbbreviation(),
+                response.getUtcOffsetSeconds(),
+                mapHourlyWeather(response.getHourly()),
+                response.getHourlyUnits());
+
+        return new ForecastWeatherEvent(
+                UUID.randomUUID(),
+                "weather.forecast.created",
+                1,
+                Instant.now(),
+                "weather-collector-service",
+                requestId,
+                runInitialisationTime,
+                payload);
+    }
+
     public WeatherObservationEvent toEvent(
             Province province,
             OpenMeteoResponse response) {
@@ -32,11 +106,7 @@ public class WeatherEventMapper {
 
         List<WeatherRecord> hourlyRecords = mapHourlyWeather(hourly);
 
-        ProvinceInfo provinceInfo = new ProvinceInfo(
-                province.getPlateCode(),
-                province.getName(),
-                province.getLatitude(),
-                province.getLongitude());
+        ProvinceInfo provinceInfo = provinceInfo(province);
 
         WeatherObservationPayload payload = new WeatherObservationPayload(
                 provinceInfo,
@@ -63,6 +133,20 @@ public class WeatherEventMapper {
                 Instant.now(),
                 "weather-collector-service",
                 payload);
+    }
+
+    private ProvinceInfo provinceInfo(Province province) {
+        return new ProvinceInfo(
+                province.getPlateCode(),
+                province.getName(),
+                province.getLatitude(),
+                province.getLongitude());
+    }
+
+    private void validateProvinceAndResponse(Province province, OpenMeteoResponse response) {
+        if (province == null || response == null) {
+            throw new IllegalArgumentException("Province and API response cannot be null.");
+        }
     }
 
     private WeatherRecord mapCurrentWeather(

@@ -28,8 +28,6 @@ public class ModelRunMessageConsumer {
 
         if (event == null ||
                 event.eventId() == null ||
-                event.modelName() == null ||
-                event.modelName().isBlank() ||
                 event.runInitialisationTime() == null ||
                 event.availableAt() == null ||
                 event.safeToFetchAt() == null) {
@@ -46,15 +44,11 @@ public class ModelRunMessageConsumer {
         boolean registered = ingestionService.registerDiscoveredRun(event);
 
         if (registered) {
-            log.info("Model run registered successfully. Model: {}, Run: {}, Event ID: {}",
-                    event.modelName(),
+            log.info("Model run registered successfully. Run: {}, Event ID: {}",
                     event.runInitialisationTime(),
                     event.eventId());
         } else {
-            log.warn(
-                    "Duplicate model run ignored. Model: {}, Run: {}",
-                    event.modelName(),
-                    event.runInitialisationTime());
+            log.warn("Duplicate model run ignored. Run: {}", event.runInitialisationTime());
         }
     }
 }

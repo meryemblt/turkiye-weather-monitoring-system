@@ -2,12 +2,14 @@
 package com.example.weatherpersistence.service;
 
 import com.example.weatherpersistence.dto.ModelRunDiscoveredEvent;
+import com.example.weatherpersistence.dto.ModelRunFetchFailedEvent;
 import com.example.weatherpersistence.repository.ModelRunIngestionRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.OptionalInt;
 
 @Service
 public class ModelRunIngestionService {
@@ -24,7 +26,6 @@ public class ModelRunIngestionService {
 
         // 1. Register the newly discovered model run.
         boolean registered = repository.registerRun(
-                event.modelName(),
                 event.runInitialisationTime(),
                 event.availableAt(),
                 event.safeToFetchAt());
@@ -37,9 +38,27 @@ public class ModelRunIngestionService {
         // 3. Check whether the model data is available.
         if (event.safeToFetchAt().isAfter(Instant.now())) {
             repository.markWaitingForAvailability(
-                    event.modelName(),
                     event.runInitialisationTime());
         }
         return true;
+    }
+
+    @Transactional
+    public boolean handleFetchFailed(ModelRunFetchFailedEvent event) {
+        if (event == null || event.eventId() == null || event.requestId() == null
+                || event.runInitialisationTime() == null || event.occurredAt() == null
+                || event.errorMessage() == null || event.errorMessage().isBlank()) {
+            throw new IllegalArgumentException("Invalid model run fetch failure event.");
+        }
+
+        OptionalInt attemptCount = repository.findAttemptCountForActiveRequest(
+                event.runInitialisationTime(), event.requestId());
+        if (attemptCount.isEmpty()) {
+            return false;
+        }
+
+        Instant nextRetryAt = Instant.now().plus(ModelRunRetryPolicy.retryDelay(attemptCount.getAsInt()));
+        return repository.scheduleRetry(
+                event.runInitialisationTime(), event.requestId(), nextRetryAt, event.errorMessage());
     }
 }

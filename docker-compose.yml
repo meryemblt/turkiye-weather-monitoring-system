@@ -76,10 +76,7 @@ services:
       context: ./weather-collector-service
       dockerfile: Dockerfile
     container_name: meteo-collector
-    restart: "no"
-
-    profiles:
-      - collector-run
+    restart: unless-stopped
 
     environment:
       RABBITMQ_HOST: rabbitmq

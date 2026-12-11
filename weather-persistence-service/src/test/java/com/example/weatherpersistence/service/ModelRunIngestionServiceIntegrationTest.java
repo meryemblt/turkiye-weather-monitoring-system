@@ -92,7 +92,6 @@ class ModelRunIngestionServiceIntegrationTest {
 
         return new ModelRunDiscoveredEvent(
                 UUID.randomUUID(),
-                "test-" + UUID.randomUUID(),
                 runTime,
                 availableAt,
                 safeToFetchAt);
@@ -104,8 +103,7 @@ class ModelRunIngestionServiceIntegrationTest {
                 """
                         SELECT status
                         FROM model_run_ingestion
-                        WHERE model_name = :modelName
-                          AND run_initialisation_time = :runInitialisationTime
+                        WHERE run_initialisation_time = :runInitialisationTime
                         """,
                 parameters(event),
                 String.class);
@@ -118,8 +116,7 @@ class ModelRunIngestionServiceIntegrationTest {
                 """
                         SELECT persisted_province_count::integer
                         FROM model_run_ingestion
-                        WHERE model_name = :modelName
-                          AND run_initialisation_time = :runInitialisationTime
+                        WHERE run_initialisation_time = :runInitialisationTime
                         """,
                 parameters(event),
                 Integer.class);
@@ -131,8 +128,7 @@ class ModelRunIngestionServiceIntegrationTest {
                 """
                         SELECT COUNT(*)
                         FROM model_run_ingestion
-                        WHERE model_name = :modelName
-                          AND run_initialisation_time = :runInitialisationTime
+                        WHERE run_initialisation_time = :runInitialisationTime
                         """,
                 parameters(event),
                 Long.class);
@@ -142,7 +138,6 @@ class ModelRunIngestionServiceIntegrationTest {
             ModelRunDiscoveredEvent event) {
 
         return new MapSqlParameterSource()
-                .addValue("modelName", event.modelName())
                 .addValue(
                         "runInitialisationTime",
                         event.runInitialisationTime()
@@ -154,8 +149,7 @@ class ModelRunIngestionServiceIntegrationTest {
         jdbcTemplate.update(
                 """
                         DELETE FROM model_run_ingestion
-                        WHERE model_name = :modelName
-                          AND run_initialisation_time = :runInitialisationTime
+                        WHERE run_initialisation_time = :runInitialisationTime
                         """,
                 parameters(event));
     }

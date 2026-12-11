@@ -22,7 +22,7 @@ import org.springframework.amqp.rabbit.annotation.EnableRabbit;
 @EnableRabbit
 public class RabbitMQConfig {
 
-    private static final String WEATHER_EVENTS_EXCHANGE = "weather.events";
+    public static final String WEATHER_EVENTS_EXCHANGE = "weather.events";
 
     public static final String WEATHER_PERSISTENCE_QUEUE = "weather.persistence.queue";
 
@@ -41,6 +41,38 @@ public class RabbitMQConfig {
     private static final String MODEL_RUN_INGESTION_DLQ = "model.run.ingestion.dlq";
 
     private static final String MODEL_RUN_FAILED_ROUTING_KEY = "model.run.failed";
+
+    public static final String CURRENT_PERSISTENCE_QUEUE = "weather.current.persistence.queue";
+
+    private static final String CURRENT_CREATED_ROUTING_KEY = "weather.current.created";
+
+    private static final String CURRENT_PERSISTENCE_DLQ = "weather.current.persistence.dlq";
+
+    private static final String CURRENT_FAILED_ROUTING_KEY = "weather.current.failed";
+
+    public static final String FORECAST_PERSISTENCE_QUEUE = "weather.forecast.persistence.queue";
+
+    private static final String FORECAST_CREATED_ROUTING_KEY = "weather.forecast.created";
+
+    private static final String FORECAST_PERSISTENCE_DLQ = "weather.forecast.persistence.dlq";
+
+    private static final String FORECAST_FAILED_ROUTING_KEY = "weather.forecast.failed";
+
+    public static final String MODEL_RUN_FETCH_QUEUE = "model.run.fetch.queue";
+
+    public static final String MODEL_RUN_FETCH_REQUEST_ROUTING_KEY = "model.run.fetch.request";
+
+    private static final String MODEL_RUN_FETCH_DLQ = "model.run.fetch.dlq";
+
+    private static final String MODEL_RUN_FETCH_FAILED_ROUTING_KEY = "model.run.fetch.failed";
+
+    public static final String MODEL_RUN_FETCH_ERROR_QUEUE = "model.run.fetch.error.queue";
+
+    public static final String MODEL_RUN_FETCH_ERROR_ROUTING_KEY = "model.run.fetch.error";
+
+    private static final String MODEL_RUN_FETCH_ERROR_DLQ = "model.run.fetch.error.dlq";
+
+    private static final String MODEL_RUN_FETCH_ERROR_FAILED_ROUTING_KEY = "model.run.fetch.error.failed";
 
     // Main Exchange
     @Bean
@@ -146,5 +178,125 @@ public class RabbitMQConfig {
                 .bind(modelRunIngestionDlq())
                 .to(weatherDeadExchange())
                 .with(MODEL_RUN_FAILED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue currentWeatherPersistenceQueue() {
+        return QueueBuilder
+                .durable(CURRENT_PERSISTENCE_QUEUE)
+                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
+                .deadLetterRoutingKey(CURRENT_FAILED_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue currentWeatherPersistenceDlq() {
+        return QueueBuilder.durable(CURRENT_PERSISTENCE_DLQ).build();
+    }
+
+    @Bean
+    public Binding currentWeatherPersistenceBinding() {
+        return BindingBuilder
+                .bind(currentWeatherPersistenceQueue())
+                .to(weatherEventsExchange())
+                .with(CURRENT_CREATED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding currentWeatherDeadLetterBinding() {
+        return BindingBuilder
+                .bind(currentWeatherPersistenceDlq())
+                .to(weatherDeadExchange())
+                .with(CURRENT_FAILED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue forecastWeatherPersistenceQueue() {
+        return QueueBuilder
+                .durable(FORECAST_PERSISTENCE_QUEUE)
+                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
+                .deadLetterRoutingKey(FORECAST_FAILED_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue forecastWeatherPersistenceDlq() {
+        return QueueBuilder.durable(FORECAST_PERSISTENCE_DLQ).build();
+    }
+
+    @Bean
+    public Binding forecastWeatherPersistenceBinding() {
+        return BindingBuilder
+                .bind(forecastWeatherPersistenceQueue())
+                .to(weatherEventsExchange())
+                .with(FORECAST_CREATED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding forecastWeatherDeadLetterBinding() {
+        return BindingBuilder
+                .bind(forecastWeatherPersistenceDlq())
+                .to(weatherDeadExchange())
+                .with(FORECAST_FAILED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue modelRunFetchQueue() {
+        return QueueBuilder
+                .durable(MODEL_RUN_FETCH_QUEUE)
+                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
+                .deadLetterRoutingKey(MODEL_RUN_FETCH_FAILED_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue modelRunFetchDlq() {
+        return QueueBuilder.durable(MODEL_RUN_FETCH_DLQ).build();
+    }
+
+    @Bean
+    public Binding modelRunFetchRequestBinding() {
+        return BindingBuilder
+                .bind(modelRunFetchQueue())
+                .to(weatherEventsExchange())
+                .with(MODEL_RUN_FETCH_REQUEST_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding modelRunFetchDeadLetterBinding() {
+        return BindingBuilder
+                .bind(modelRunFetchDlq())
+                .to(weatherDeadExchange())
+                .with(MODEL_RUN_FETCH_FAILED_ROUTING_KEY);
+    }
+
+    @Bean
+    public Queue modelRunFetchErrorQueue() {
+        return QueueBuilder
+                .durable(MODEL_RUN_FETCH_ERROR_QUEUE)
+                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
+                .deadLetterRoutingKey(MODEL_RUN_FETCH_ERROR_FAILED_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue modelRunFetchErrorDlq() {
+        return QueueBuilder.durable(MODEL_RUN_FETCH_ERROR_DLQ).build();
+    }
+
+    @Bean
+    public Binding modelRunFetchErrorBinding() {
+        return BindingBuilder
+                .bind(modelRunFetchErrorQueue())
+                .to(weatherEventsExchange())
+                .with(MODEL_RUN_FETCH_ERROR_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding modelRunFetchErrorDeadLetterBinding() {
+        return BindingBuilder
+                .bind(modelRunFetchErrorDlq())
+                .to(weatherDeadExchange())
+                .with(MODEL_RUN_FETCH_ERROR_FAILED_ROUTING_KEY);
     }
 }
