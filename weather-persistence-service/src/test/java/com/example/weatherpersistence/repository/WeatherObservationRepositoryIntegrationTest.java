@@ -1,6 +1,9 @@
 package com.example.weatherpersistence.repository;
 
 import com.example.weatherpersistence.dto.*;
+import com.example.weatherpersistence.model.StaleFetchingRun;
+import com.example.weatherpersistence.service.ModelRunIngestionService;
+import com.example.weatherpersistence.service.ModelRunRetryPolicy;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +12,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -25,6 +30,9 @@ class WeatherObservationRepositoryIntegrationTest {
 
         @Autowired
         private ModelRunIngestionRepository modelRunRepository;
+
+        @Autowired
+        private ModelRunIngestionService ingestionService;
 
         @Autowired
         private NamedParameterJdbcTemplate jdbcTemplate;
@@ -260,6 +268,274 @@ class WeatherObservationRepositoryIntegrationTest {
                 }
         }
 
+        @Test
+        void staleRecoveryPreservesForecastDataAndRejectsOldRequestId() {
+                Instant runTime = createFetchingRun();
+                UUID oldRequestId = activeRequestId(runTime);
+                UUID firstId = UUID.randomUUID();
+                UUID secondId = UUID.randomUUID();
+                UUID thirdId = UUID.randomUUID();
+                try {
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        firstId, "2026-11-27T10:00", runTime, 1)));
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        secondId, "2026-11-27T10:00", runTime, 2)));
+                        assertEquals(2, persistedProvinceCount(runTime));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2L, countHourlyForecastForRun(runTime));
+
+                        Instant now = Instant.now();
+                        Instant staleBefore = now.minusSeconds(900);
+                        setUpdatedAt(runTime, now.minusSeconds(1200));
+
+                        StaleFetchingRun candidate = modelRunRepository.findStaleFetchingRuns(staleBefore, 10)
+                                        .stream()
+                                        .filter(run -> run.runInitialisationTime().equals(runTime))
+                                        .findFirst()
+                                        .orElseThrow();
+                        assertEquals(oldRequestId, candidate.requestId());
+                        assertEquals(0, candidate.attemptCount());
+                        assertEquals(2, candidate.persistedProvinceCount());
+                        assertEquals(81, candidate.expectedProvinceCount());
+
+                        Instant nextRetryAt = now.plus(
+                                        ModelRunRetryPolicy.retryDelay(candidate.attemptCount()));
+                        assertTrue(modelRunRepository.recoverStaleFetchingRun(
+                                        runTime, oldRequestId, nextRetryAt, "stale", staleBefore));
+
+                        assertEquals("RETRY_WAIT", runStatus(runTime));
+                        assertEquals(1, attemptCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertEquals(2, persistedProvinceCount(runTime));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2L, countHourlyForecastForRun(runTime));
+                        assertEquals(1L, countRows("weather_event", firstId));
+                        assertEquals(1L, countRows("hourly_forecast", firstId));
+
+                        assertFalse(repository.saveForecast(createForecastEvent(
+                                        thirdId, "2026-11-27T10:00", runTime, 3, oldRequestId)));
+                        assertEquals(0L, countRows("weather_event", thirdId));
+                        assertEquals(0L, countRows("hourly_forecast", thirdId));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2, persistedProvinceCount(runTime));
+
+                        UUID newRequestId = UUID.randomUUID();
+                        assertTrue(modelRunRepository.claimRunForFetching(
+                                        runTime, nextRetryAt.plusSeconds(1), newRequestId));
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        thirdId, "2026-11-27T10:00", runTime, 3, newRequestId)));
+                        assertEquals(3, persistedProvinceCount(runTime));
+                        assertEquals(3L, countRunForecastEvents(runTime));
+                        assertEquals(3L, countHourlyForecastForRun(runTime));
+                        assertEquals(1L, countRows("weather_event", firstId));
+                        assertEquals(1L, countRows("weather_event", secondId));
+                } finally {
+                        deleteEvent(firstId);
+                        deleteEvent(secondId);
+                        deleteEvent(thirdId);
+                        deleteRun(runTime);
+                }
+        }
+
+        @Test
+        void staleFullRunFinalizesAsPersistedWithCasAndPreservesForecastData() {
+                Instant runTime = createFetchingRun();
+                UUID firstId = UUID.randomUUID();
+                UUID secondId = UUID.randomUUID();
+                UUID rejectedId = UUID.randomUUID();
+                UUID staleRequestId = UUID.randomUUID();
+                try {
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        firstId, "2026-11-27T10:00", runTime, 1)));
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        secondId, "2026-11-27T10:00", runTime, 2)));
+
+                        Instant now = Instant.now();
+                        Instant staleBefore = now.minusSeconds(900);
+                        jdbcTemplate.update(
+                                        """
+                                                UPDATE model_run_ingestion
+                                                SET status = 'FETCHING',
+                                                    active_request_id = :requestId,
+                                                    persisted_province_count = expected_province_count,
+                                                    persisted_at = NULL,
+                                                    last_error = 'old error',
+                                                    updated_at = :updatedAt
+                                                WHERE run_initialisation_time = :runTime
+                                                """,
+                                        runParameters(runTime)
+                                                        .addValue("requestId", staleRequestId)
+                                                        .addValue("updatedAt", now.minusSeconds(1200)
+                                                                        .atOffset(ZoneOffset.UTC)));
+
+                        StaleFetchingRun candidate = modelRunRepository.findStaleFetchingRuns(staleBefore, 10)
+                                        .stream()
+                                        .filter(run -> run.runInitialisationTime().equals(runTime))
+                                        .findFirst()
+                                        .orElseThrow();
+                        assertEquals(staleRequestId, candidate.requestId());
+                        assertEquals(81, candidate.persistedProvinceCount());
+                        assertEquals(81, candidate.expectedProvinceCount());
+
+                        assertFalse(modelRunRepository.finalizeStaleFetchingRun(
+                                        runTime, UUID.randomUUID(), staleBefore));
+                        assertFalse(modelRunRepository.finalizeStaleFetchingRun(
+                                        runTime, staleRequestId, now.minusSeconds(2000)));
+
+                        jdbcTemplate.update(
+                                        """
+                                                UPDATE model_run_ingestion
+                                                SET status = 'RETRY_WAIT'
+                                                WHERE run_initialisation_time = :runTime
+                                                """,
+                                        runParameters(runTime));
+                        assertFalse(modelRunRepository.finalizeStaleFetchingRun(
+                                        runTime, staleRequestId, staleBefore));
+                        jdbcTemplate.update(
+                                        """
+                                                UPDATE model_run_ingestion
+                                                SET status = 'FETCHING'
+                                                WHERE run_initialisation_time = :runTime
+                                                """,
+                                        runParameters(runTime));
+
+                        assertTrue(modelRunRepository.finalizeStaleFetchingRun(
+                                        runTime, staleRequestId, staleBefore));
+                        assertFalse(modelRunRepository.finalizeStaleFetchingRun(
+                                        runTime, staleRequestId, staleBefore));
+
+                        assertEquals("PERSISTED", runStatus(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertEquals(0, attemptCount(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                        assertNull(nextRetryAt(runTime));
+                        assertNull(lastError(runTime));
+                        assertNotNull(persistedAt(runTime));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2L, countHourlyForecastForRun(runTime));
+                        assertEquals(1L, countRows("weather_event", firstId));
+                        assertEquals(1L, countRows("weather_event", secondId));
+
+                        assertFalse(repository.saveForecast(createForecastEvent(
+                                        rejectedId, "2026-11-27T10:00", runTime, 3, staleRequestId)));
+                        assertEquals(0L, countRows("weather_event", rejectedId));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                } finally {
+                        deleteEvent(firstId);
+                        deleteEvent(secondId);
+                        deleteEvent(rejectedId);
+                        deleteRun(runTime);
+                }
+        }
+
+        @Test
+        void partialForecastProgressSurvivesRetryAndCompletesAt81() {
+                Instant runTime = createFetchingRun();
+                UUID oldRequestId = activeRequestId(runTime);
+                List<UUID> eventIds = new java.util.ArrayList<>();
+                try {
+                        UUID firstEventId = UUID.randomUUID();
+                        eventIds.add(firstEventId);
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        firstEventId, "2026-11-27T10:00", runTime, 1, oldRequestId)));
+                        UUID secondEventId = UUID.randomUUID();
+                        eventIds.add(secondEventId);
+                        assertTrue(repository.saveForecast(createForecastEvent(
+                                        secondEventId, "2026-11-27T10:00", runTime, 2, oldRequestId)));
+
+                        assertEquals(2, persistedProvinceCount(runTime));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2L, countHourlyForecastForRun(runTime));
+
+                        assertTrue(ingestionService.handleFetchFailed(new ModelRunFetchFailedEvent(
+                                        UUID.randomUUID(), oldRequestId, runTime, Instant.now(),
+                                        "temporary failure")));
+                        assertEquals("RETRY_WAIT", runStatus(runTime));
+                        assertEquals(1, attemptCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertEquals(2, persistedProvinceCount(runTime));
+                        assertEquals(2L, countRunForecastEvents(runTime));
+                        assertEquals(2L, countHourlyForecastForRun(runTime));
+                        assertEquals(1L, countRows("weather_event", firstEventId));
+                        assertEquals(1L, countRows("hourly_forecast", firstEventId));
+                        assertEquals(1L, countRows("weather_event", secondEventId));
+                        assertEquals(1L, countRows("hourly_forecast", secondEventId));
+
+                        UUID newRequestId = UUID.randomUUID();
+                        assertTrue(modelRunRepository.claimRunForFetching(
+                                        runTime, nextRetryAt(runTime).toInstant().plusSeconds(1), newRequestId));
+
+                        for (int plateCode = 3; plateCode <= 81; plateCode++) {
+                                UUID eventId = UUID.randomUUID();
+                                eventIds.add(eventId);
+                                assertTrue(repository.saveForecast(createForecastEvent(
+                                                eventId, "2026-11-27T10:00", runTime, plateCode, newRequestId)));
+                        }
+
+                        assertEquals("PERSISTED", runStatus(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                        assertEquals(1, attemptCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertNull(nextRetryAt(runTime));
+                        assertNull(lastError(runTime));
+                        assertNotNull(persistedAt(runTime));
+                        assertEquals(81L, countRunForecastEvents(runTime));
+                        assertEquals(81L, countHourlyForecastForRun(runTime));
+                        assertEquals(1L, countRows("weather_event", firstEventId));
+                        assertEquals(1L, countRows("hourly_forecast", firstEventId));
+                        assertEquals(1L, countRows("weather_event", secondEventId));
+                        assertEquals(1L, countRows("hourly_forecast", secondEventId));
+                } finally {
+                        eventIds.forEach(this::deleteEvent);
+                        deleteRun(runTime);
+                }
+        }
+
+        @Test
+        void oldFailureEventAfterPersistedIsIgnoredAndPreservesForecastData() {
+                Instant runTime = createFetchingRun();
+                UUID oldRequestId = activeRequestId(runTime);
+                List<UUID> eventIds = new java.util.ArrayList<>();
+                try {
+                        for (int plateCode = 1; plateCode <= 81; plateCode++) {
+                                UUID eventId = UUID.randomUUID();
+                                eventIds.add(eventId);
+                                assertTrue(repository.saveForecast(createForecastEvent(
+                                                eventId, "2026-11-27T10:00", runTime, plateCode, oldRequestId)));
+                        }
+
+                        assertEquals("PERSISTED", runStatus(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertEquals(0, attemptCount(runTime));
+                        assertNull(nextRetryAt(runTime));
+                        assertNull(lastError(runTime));
+                        OffsetDateTime persistedAtBeforeFailure = persistedAt(runTime);
+                        assertNotNull(persistedAtBeforeFailure);
+                        assertEquals(81L, countRunForecastEvents(runTime));
+                        assertEquals(81L, countHourlyForecastForRun(runTime));
+
+                        assertFalse(ingestionService.handleFetchFailed(new ModelRunFetchFailedEvent(
+                                        UUID.randomUUID(), oldRequestId, runTime, Instant.now(),
+                                        "late failure")));
+
+                        assertEquals("PERSISTED", runStatus(runTime));
+                        assertEquals(81, persistedProvinceCount(runTime));
+                        assertNull(activeRequestId(runTime));
+                        assertEquals(0, attemptCount(runTime));
+                        assertNull(nextRetryAt(runTime));
+                        assertNull(lastError(runTime));
+                        assertEquals(persistedAtBeforeFailure, persistedAt(runTime));
+                        assertEquals(81L, countRunForecastEvents(runTime));
+                        assertEquals(81L, countHourlyForecastForRun(runTime));
+                } finally {
+                        eventIds.forEach(this::deleteEvent);
+                        deleteRun(runTime);
+                }
+        }
+
         private CurrentWeatherEvent createCurrentEvent(UUID eventId, String currentTime) {
                 return new CurrentWeatherEvent(
                                 eventId, "weather.current.created", 1,
@@ -321,12 +597,71 @@ class WeatherObservationRepositoryIntegrationTest {
                                 UUID.class);
         }
 
+        private String runStatus(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT status FROM model_run_ingestion WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime), String.class);
+        }
+
+        private int attemptCount(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT attempt_count FROM model_run_ingestion WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime), Integer.class);
+        }
+
+        private OffsetDateTime nextRetryAt(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT next_retry_at FROM model_run_ingestion WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime), OffsetDateTime.class);
+        }
+
+        private OffsetDateTime persistedAt(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT persisted_at FROM model_run_ingestion WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime), OffsetDateTime.class);
+        }
+
+        private String lastError(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT last_error FROM model_run_ingestion WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime), String.class);
+        }
+
         private int persistedProvinceCount(Instant runTime) {
                 return jdbcTemplate.queryForObject(
                                 "SELECT persisted_province_count::integer FROM model_run_ingestion "
                                                 + "WHERE run_initialisation_time = :runTime",
                                 new MapSqlParameterSource("runTime", runTime.atOffset(java.time.ZoneOffset.UTC)),
                                 Integer.class);
+        }
+
+        private long countRunForecastEvents(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM weather_event "
+                                                + "WHERE event_type = 'weather.forecast.created' "
+                                                + "AND run_initialisation_time = :runTime",
+                                runParameters(runTime), Long.class);
+        }
+
+        private long countHourlyForecastForRun(Instant runTime) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM hourly_forecast h "
+                                                + "JOIN weather_event e ON e.event_id = h.event_id "
+                                                + "WHERE e.event_type = 'weather.forecast.created' "
+                                                + "AND e.run_initialisation_time = :runTime",
+                                runParameters(runTime), Long.class);
+        }
+
+        private MapSqlParameterSource runParameters(Instant runTime) {
+                return new MapSqlParameterSource("runTime", runTime.atOffset(ZoneOffset.UTC));
+        }
+
+        private void setUpdatedAt(Instant runTime, Instant updatedAt) {
+                jdbcTemplate.update(
+                                "UPDATE model_run_ingestion SET updated_at = :updatedAt "
+                                                + "WHERE run_initialisation_time = :runTime",
+                                runParameters(runTime)
+                                                .addValue("updatedAt", updatedAt.atOffset(ZoneOffset.UTC)));
         }
 
         private long countForecastEvents(Instant runTime, int plateCode) {

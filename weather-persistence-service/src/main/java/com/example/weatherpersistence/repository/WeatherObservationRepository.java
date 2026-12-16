@@ -9,7 +9,6 @@ import com.example.weatherpersistence.dto.WeatherObservationEvent;
 import com.example.weatherpersistence.dto.WeatherObservationPayload;
 import com.example.weatherpersistence.dto.WeatherRecord;
 import com.example.weatherpersistence.mapper.WeatherObservationMapper;
-import com.example.weatherpersistence.repository.ModelRunIngestionRepository;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;

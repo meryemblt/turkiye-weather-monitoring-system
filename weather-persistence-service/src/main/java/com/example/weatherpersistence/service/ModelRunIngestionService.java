@@ -57,8 +57,14 @@ public class ModelRunIngestionService {
             return false;
         }
 
-        Instant nextRetryAt = Instant.now().plus(ModelRunRetryPolicy.retryDelay(attemptCount.getAsInt()));
-        return repository.scheduleRetry(
-                event.runInitialisationTime(), event.requestId(), nextRetryAt, event.errorMessage());
+        int failedAttempts = attemptCount.getAsInt();
+        if (ModelRunRetryPolicy.isFailedAttemptLimitReached(failedAttempts)) {
+            return repository.failExhaustedFetchingRun(
+                    event.runInitialisationTime(), event.requestId(), event.errorMessage());
+        }
+
+        Instant nextRetryAt = Instant.now().plus(ModelRunRetryPolicy.retryDelay(failedAttempts));
+        return repository.scheduleRetry(event.runInitialisationTime(), event.requestId(), nextRetryAt,
+                event.errorMessage());
     }
 }

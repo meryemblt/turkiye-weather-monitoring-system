@@ -2,6 +2,8 @@ package com.example.weatherpersistence.repository;
 
 import com.example.weatherpersistence.model.ModelRunStatus;
 import com.example.weatherpersistence.model.ReadyModelRun;
+import com.example.weatherpersistence.model.StaleFetchingRun;
+import com.example.weatherpersistence.service.ModelRunRetryPolicy;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -93,6 +95,7 @@ public class ModelRunIngestionRepository {
                 WHERE run_initialisation_time = :runInitialisationTime
                   AND status = :fetchingStatus
                   AND active_request_id = :requestId
+                  AND attempt_count < :maxAttemptsBeforeFailure
                 """;
         MapSqlParameterSource parameters = new MapSqlParameterSource()
                 .addValue("runInitialisationTime", toDatabaseTimestamp(runInitialisationTime))
@@ -100,7 +103,8 @@ public class ModelRunIngestionRepository {
                 .addValue("nextRetryAt", toDatabaseTimestamp(nextRetryAt))
                 .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
                 .addValue("status", ModelRunStatus.RETRY_WAIT.name())
-                .addValue("errorMessage", errorMessage);
+                .addValue("errorMessage", errorMessage)
+                .addValue("maxAttemptsBeforeFailure", ModelRunRetryPolicy.MAX_FAILED_ATTEMPTS - 1);
         return jdbcTemplate.update(sql, parameters) == 1;
     }
 
@@ -272,6 +276,177 @@ public class ModelRunIngestionRepository {
                 .addValue("discoveredStatus", ModelRunStatus.DISCOVERED.name())
                 .addValue("waitingStatus", ModelRunStatus.WAITING_FOR_AVAILABILITY.name())
                 .addValue("retryWaitStatus", ModelRunStatus.RETRY_WAIT.name());
+        return jdbcTemplate.update(sql, parameters) == 1;
+    }
+
+    public List<StaleFetchingRun> findStaleFetchingRuns(Instant staleBefore, int limit) {
+        if (staleBefore == null) {
+            throw new IllegalArgumentException("Stale cutoff cannot be null.");
+        }
+        if (limit <= 0) {
+            throw new IllegalArgumentException("Limit must be greater than zero.");
+        }
+
+        String sql = """
+                SELECT run_initialisation_time, active_request_id, attempt_count,
+                       persisted_province_count, expected_province_count
+                FROM model_run_ingestion
+                WHERE status = :fetchingStatus
+                  AND updated_at < :staleBefore
+                ORDER BY
+                    CASE WHEN active_request_id IS NULL THEN 1 ELSE 0 END ASC,
+                    updated_at ASC,
+                    run_initialisation_time ASC
+                LIMIT :limit
+                """;
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
+                .addValue("staleBefore", toDatabaseTimestamp(staleBefore))
+                .addValue("limit", limit);
+        return jdbcTemplate.query(sql, parameters, (rs, rowNum) -> new StaleFetchingRun(
+                rs.getObject("run_initialisation_time", OffsetDateTime.class).toInstant(),
+                rs.getObject("active_request_id", UUID.class),
+                rs.getInt("attempt_count"),
+                rs.getInt("persisted_province_count"),
+                rs.getInt("expected_province_count")));
+    }
+
+    public boolean recoverStaleFetchingRun(
+            Instant runInitialisationTime,
+            UUID requestId,
+            Instant nextRetryAt,
+            String errorMessage,
+            Instant staleBefore) {
+        if (runInitialisationTime == null || requestId == null || nextRetryAt == null
+                || errorMessage == null || errorMessage.isBlank() || staleBefore == null) {
+            throw new IllegalArgumentException(
+                    "Run, request ID, retry time, error message, and stale cutoff are required.");
+        }
+
+        String sql = """
+                UPDATE model_run_ingestion
+                SET status = :retryWaitStatus,
+                    attempt_count = attempt_count + 1,
+                    next_retry_at = :nextRetryAt,
+                    last_error = :errorMessage,
+                    active_request_id = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE run_initialisation_time = :runInitialisationTime
+                  AND status = :fetchingStatus
+                  AND active_request_id = :requestId
+                  AND updated_at < :staleBefore
+                  AND persisted_province_count < expected_province_count
+                  AND attempt_count < :maxAttemptsBeforeFailure
+                """;
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("runInitialisationTime", toDatabaseTimestamp(runInitialisationTime))
+                .addValue("requestId", requestId)
+                .addValue("nextRetryAt", toDatabaseTimestamp(nextRetryAt))
+                .addValue("errorMessage", errorMessage)
+                .addValue("staleBefore", toDatabaseTimestamp(staleBefore))
+                .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
+                .addValue("retryWaitStatus", ModelRunStatus.RETRY_WAIT.name())
+                .addValue("maxAttemptsBeforeFailure", ModelRunRetryPolicy.MAX_FAILED_ATTEMPTS - 1);
+        return jdbcTemplate.update(sql, parameters) == 1;
+    }
+
+    public boolean failStaleFetchingRun(
+            Instant runInitialisationTime,
+            UUID requestId,
+            String errorMessage,
+            Instant staleBefore) {
+        if (runInitialisationTime == null || requestId == null
+                || errorMessage == null || errorMessage.isBlank() || staleBefore == null) {
+            throw new IllegalArgumentException(
+                    "Run, request ID, error message, and stale cutoff are required.");
+        }
+
+        String sql = """
+                UPDATE model_run_ingestion
+                SET status = :failedStatus,
+                    attempt_count = attempt_count + 1,
+                    next_retry_at = NULL,
+                    last_error = :errorMessage,
+                    active_request_id = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE run_initialisation_time = :runInitialisationTime
+                  AND status = :fetchingStatus
+                  AND active_request_id = :requestId
+                  AND updated_at < :staleBefore
+                  AND persisted_province_count < expected_province_count
+                  AND attempt_count >= :maxAttemptsBeforeFailure
+                """;
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("runInitialisationTime", toDatabaseTimestamp(runInitialisationTime))
+                .addValue("requestId", requestId)
+                .addValue("errorMessage", errorMessage)
+                .addValue("staleBefore", toDatabaseTimestamp(staleBefore))
+                .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
+                .addValue("failedStatus", ModelRunStatus.FAILED.name())
+                .addValue("maxAttemptsBeforeFailure", ModelRunRetryPolicy.MAX_FAILED_ATTEMPTS - 1);
+        return jdbcTemplate.update(sql, parameters) == 1;
+    }
+
+    public boolean finalizeStaleFetchingRun(
+            Instant runInitialisationTime,
+            UUID requestId,
+            Instant staleBefore) {
+        if (runInitialisationTime == null || requestId == null || staleBefore == null) {
+            throw new IllegalArgumentException("Run, request ID, and stale cutoff cannot be null.");
+        }
+
+        String sql = """
+                UPDATE model_run_ingestion
+                SET status = :persistedStatus,
+                    persisted_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP,
+                    next_retry_at = NULL,
+                    last_error = NULL,
+                    active_request_id = NULL
+                WHERE run_initialisation_time = :runInitialisationTime
+                  AND status = :fetchingStatus
+                  AND active_request_id = :requestId
+                  AND updated_at < :staleBefore
+                  AND persisted_province_count = expected_province_count
+                """;
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("runInitialisationTime", toDatabaseTimestamp(runInitialisationTime))
+                .addValue("requestId", requestId)
+                .addValue("staleBefore", toDatabaseTimestamp(staleBefore))
+                .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
+                .addValue("persistedStatus", ModelRunStatus.PERSISTED.name());
+        return jdbcTemplate.update(sql, parameters) == 1;
+    }
+
+    public boolean failExhaustedFetchingRun(
+            Instant runInitialisationTime,
+            UUID requestId,
+            String errorMessage) {
+        if (runInitialisationTime == null || requestId == null
+                || errorMessage == null || errorMessage.isBlank()) {
+            throw new IllegalArgumentException("Run, request ID, and error message are required.");
+        }
+
+        String sql = """
+                UPDATE model_run_ingestion
+                SET status = :failedStatus,
+                    attempt_count = attempt_count + 1,
+                    next_retry_at = NULL,
+                    last_error = :errorMessage,
+                    active_request_id = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE run_initialisation_time = :runInitialisationTime
+                  AND status = :fetchingStatus
+                  AND active_request_id = :requestId
+                  AND attempt_count >= :maxAttemptsBeforeFailure
+                """;
+        MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("runInitialisationTime", toDatabaseTimestamp(runInitialisationTime))
+                .addValue("requestId", requestId)
+                .addValue("errorMessage", errorMessage)
+                .addValue("fetchingStatus", ModelRunStatus.FETCHING.name())
+                .addValue("failedStatus", ModelRunStatus.FAILED.name())
+                .addValue("maxAttemptsBeforeFailure", ModelRunRetryPolicy.MAX_FAILED_ATTEMPTS - 1);
         return jdbcTemplate.update(sql, parameters) == 1;
     }
 

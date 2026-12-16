@@ -23,9 +23,9 @@ public class ModelRunFetchFailedMessageConsumer {
     public void consume(ModelRunFetchFailedEvent event) {
         validate(event);
 
-        boolean retryScheduled = service.handleFetchFailed(event);
-        if (retryScheduled) {
-            log.warn("Model run fetch failure accepted; retry scheduled. Event ID: {}, Request ID: {}, Run: {}",
+        boolean failureAccepted = service.handleFetchFailed(event);
+        if (failureAccepted) {
+            log.warn("Model run fetch failure accepted; retry scheduled or run marked FAILED. Event ID: {}, Request ID: {}, Run: {}",
                     event.eventId(), event.requestId(), event.runInitialisationTime());
         } else {
             log.info("Stale or duplicate model run fetch failure ignored. Event ID: {}, Request ID: {}, Run: {}",
