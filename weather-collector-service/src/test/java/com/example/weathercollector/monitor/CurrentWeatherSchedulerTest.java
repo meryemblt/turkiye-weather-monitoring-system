@@ -1,3 +1,4 @@
+
 package com.example.weathercollector.monitor;
 
 import ch.qos.logback.classic.Logger;
@@ -10,6 +11,7 @@ import com.example.weathercollector.messaging.mapper.WeatherEventMapper;
 import com.example.weathercollector.messaging.publisher.CurrentWeatherEventPublisher;
 import com.example.weathercollector.province.Province;
 import com.example.weathercollector.province.ProvinceLoader;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,13 +44,18 @@ class CurrentWeatherSchedulerTest {
     private CurrentWeatherEventPublisher eventPublisher;
 
     private CurrentWeatherScheduler scheduler;
+    private SimpleMeterRegistry meterRegistry;
     private ListAppender<ILoggingEvent> logAppender;
     private Logger schedulerLogger;
 
     @BeforeEach
     void setUp() {
+        meterRegistry = new SimpleMeterRegistry();
+
         scheduler = new CurrentWeatherScheduler(
-                provinceLoader, openMeteoClient, weatherEventMapper, eventPublisher);
+                provinceLoader, openMeteoClient,
+                weatherEventMapper, eventPublisher, meterRegistry);
+
         schedulerLogger = (Logger) LoggerFactory.getLogger(CurrentWeatherScheduler.class);
         logAppender = new ListAppender<>();
         logAppender.start();
@@ -59,6 +66,7 @@ class CurrentWeatherSchedulerTest {
     void tearDown() {
         schedulerLogger.detachAppender(logAppender);
         logAppender.stop();
+        meterRegistry.close();
     }
 
     @Test
@@ -83,9 +91,20 @@ class CurrentWeatherSchedulerTest {
             verify(weatherEventMapper).toCurrentEvent(provinces.get(i), responses.get(i));
             verify(eventPublisher).publish(events.get(i));
         }
+
         assertThat(logAppender.list)
                 .anySatisfy(entry -> assertThat(entry.getFormattedMessage())
                         .contains("collection completed", "81"));
+
+        assertThat(meterRegistry.get("weather.current.collection.success").counter().count())
+                .isEqualTo(1.0);
+        assertThat(meterRegistry.get("weather.current.collection.failure").counter().count())
+                .isZero();
+        assertThat(meterRegistry.get("weather.current.events.published").counter().count())
+                .isEqualTo(81.0);
+        assertThat(meterRegistry.get("weather.current.collection.duration").timer().count())
+                .isEqualTo(1);
+
         verifyNoMoreInteractions(openMeteoClient);
     }
 
@@ -120,6 +139,15 @@ class CurrentWeatherSchedulerTest {
         for (CurrentWeatherEvent event : events) {
             verify(eventPublisher).publish(event);
         }
+
+        assertThat(meterRegistry.get("weather.current.collection.success").counter().count())
+                .isEqualTo(1.0);
+        assertThat(meterRegistry.get("weather.current.collection.failure").counter().count())
+                .isEqualTo(1.0);
+        assertThat(meterRegistry.get("weather.current.events.published").counter().count())
+                .isEqualTo(81.0);
+        assertThat(meterRegistry.get("weather.current.collection.duration").timer().count())
+                .isEqualTo(2);
     }
 
     private List<Province> provinces(int count) {

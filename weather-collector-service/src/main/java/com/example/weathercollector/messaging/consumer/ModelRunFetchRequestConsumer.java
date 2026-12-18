@@ -20,6 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+
 @Component
 public class ModelRunFetchRequestConsumer {
 
@@ -32,52 +36,105 @@ public class ModelRunFetchRequestConsumer {
     private final WeatherEventMapper weatherEventMapper;
     private final ForecastWeatherEventPublisher forecastWeatherEventPublisher;
     private final ModelRunFetchFailedEventPublisher modelRunFetchFailedEventPublisher;
+    private final MeterRegistry meterRegistry;
+    private final Counter fetchSuccessCounter;
+    private final Counter fetchFailureCounter;
+    private final Counter fetchedRecordsCounter;
+    private final Counter publishedEventsCounter;
+    private final Timer fetchDuration;
 
     public ModelRunFetchRequestConsumer(
             ProvinceLoader provinceLoader,
             OpenMeteoClient openMeteoClient,
             WeatherEventMapper weatherEventMapper,
             ForecastWeatherEventPublisher forecastWeatherEventPublisher,
-            ModelRunFetchFailedEventPublisher modelRunFetchFailedEventPublisher) {
+            ModelRunFetchFailedEventPublisher modelRunFetchFailedEventPublisher,
+            MeterRegistry meterRegistry) {
+
         this.provinceLoader = provinceLoader;
         this.openMeteoClient = openMeteoClient;
         this.weatherEventMapper = weatherEventMapper;
         this.forecastWeatherEventPublisher = forecastWeatherEventPublisher;
         this.modelRunFetchFailedEventPublisher = modelRunFetchFailedEventPublisher;
+        this.meterRegistry = meterRegistry;
+
+        this.fetchSuccessCounter = Counter.builder("weather.forecast.fetch.success")
+                .description("Successful forecast fetch requests")
+                .register(meterRegistry);
+
+        this.fetchFailureCounter = Counter.builder("weather.forecast.fetch.failure")
+                .description("Failed forecast fetch requests")
+                .register(meterRegistry);
+
+        this.fetchedRecordsCounter = Counter.builder("weather.forecast.records.fetched")
+                .description("Successfully fetched forecast province records")
+                .register(meterRegistry);
+
+        this.publishedEventsCounter = Counter.builder("weather.forecast.events.published")
+                .description("Successfully published forecast events")
+                .register(meterRegistry);
+
+        this.fetchDuration = Timer.builder("weather.forecast.fetch.duration")
+                .description("Forecast fetch processing duration")
+                .register(meterRegistry);
     }
 
     @RabbitListener(queues = QUEUE)
     public void consume(ModelRunFetchRequest request) {
         validateRequest(request);
 
+        Timer.Sample sample = Timer.start(meterRegistry);
+
         try {
-            List<Province> provinces = provinceLoader.loadProvinces();
-            if (provinces == null || provinces.size() != EXPECTED_PROVINCE_COUNT) {
-                throw new IllegalStateException("Expected exactly 81 provinces for model run forecast fetch.");
+            try {
+                List<Province> provinces = provinceLoader.loadProvinces();
+                if (provinces == null || provinces.size() != EXPECTED_PROVINCE_COUNT) {
+                    throw new IllegalStateException("Expected exactly 81 provinces for model run forecast fetch.");
+                }
+
+                List<OpenMeteoResponse> responses = openMeteoClient.fetchForecastForRun(
+                        provinces, request.runInitialisationTime());
+                validateResponses(responses, provinces.size());
+
+                fetchedRecordsCounter.increment(responses.size());
+
+                List<ForecastWeatherEvent> events = new ArrayList<>(EXPECTED_PROVINCE_COUNT);
+                for (int i = 0; i < provinces.size(); i++) {
+                    ForecastWeatherEvent event = weatherEventMapper.toForecastEvent(
+                            provinces.get(i), responses.get(i),
+                            request.runInitialisationTime(), request.requestId());
+                    validateMappedEvent(event, request);
+                    events.add(event);
+                }
+
+                for (ForecastWeatherEvent event : events) {
+                    forecastWeatherEventPublisher.publish(event);
+                    publishedEventsCounter.increment();
+                }
+
+                fetchSuccessCounter.increment();
+
+                log.info("Published {} forecast weather events for model run {} and request {}.",
+                        events.size(), request.runInitialisationTime(), request.requestId());
+
+            } catch (RuntimeException exception) {
+                fetchFailureCounter.increment();
+
+                log.error("Model run forecast fetch failed. Request ID: {}, Run: {}.",
+                        request.requestId(), request.runInitialisationTime(), exception);
+
+                ModelRunFetchFailedEvent failureEvent = createFailureEvent(request, exception);
+                try {
+                    modelRunFetchFailedEventPublisher.publish(failureEvent);
+                } catch (RuntimeException publishException) {
+                    log.error("Failed to publish model run fetch failure event. Event ID: {}, Request ID: {}, Run: {}",
+                            failureEvent.eventId(), failureEvent.requestId(), failureEvent.runInitialisationTime(),
+                            publishException);
+                    throw publishException;
+                }
             }
-
-            List<OpenMeteoResponse> responses = openMeteoClient.fetchForecastForRun(
-                    provinces, request.runInitialisationTime());
-            validateResponses(responses, provinces.size());
-
-            List<ForecastWeatherEvent> events = new ArrayList<>(EXPECTED_PROVINCE_COUNT);
-            for (int i = 0; i < provinces.size(); i++) {
-                ForecastWeatherEvent event = weatherEventMapper.toForecastEvent(
-                        provinces.get(i), responses.get(i), request.runInitialisationTime(), request.requestId());
-                validateMappedEvent(event, request);
-                events.add(event);
-            }
-
-            for (ForecastWeatherEvent event : events) {
-                forecastWeatherEventPublisher.publish(event);
-            }
-
-            log.info("Published {} forecast weather events for model run {} and request {}.",
-                    events.size(), request.runInitialisationTime(), request.requestId());
-        } catch (RuntimeException exception) {
-            log.error("Model run forecast fetch failed for request {} and run {}.",
-                    request.requestId(), request.runInitialisationTime(), exception);
-            modelRunFetchFailedEventPublisher.publish(createFailureEvent(request, exception));
+        } finally {
+            sample.stop(fetchDuration);
         }
     }
 

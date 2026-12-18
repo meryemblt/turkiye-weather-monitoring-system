@@ -48,7 +48,8 @@ public class ModelRunMessageConsumer {
                     event.runInitialisationTime(),
                     event.eventId());
         } else {
-            log.warn("Duplicate model run ignored. Run: {}", event.runInitialisationTime());
+            log.warn("Duplicate model run ignored. Event ID: {}, Run: {}",
+                    event.eventId(), event.runInitialisationTime());
         }
     }
 }

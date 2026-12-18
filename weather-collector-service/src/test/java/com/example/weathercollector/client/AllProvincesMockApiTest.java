@@ -18,10 +18,13 @@ import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
- * Uses the real 81-province dataset with deterministic mock Open-Meteo responses.
- * No request is sent to the public Open-Meteo API. Values are illustrative test data.
+ * Uses the real 81-province dataset with deterministic mock Open-Meteo
+ * responses.
+ * No request is sent to the public Open-Meteo API. Values are illustrative test
+ * data.
  */
 class AllProvincesMockApiTest {
 
@@ -34,7 +37,7 @@ class AllProvincesMockApiTest {
         List<Province> provinces = loadProvinces();
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        OpenMeteoClient client = new OpenMeteoClient(builder);
+        OpenMeteoClient client = new OpenMeteoClient(builder, new SimpleMeterRegistry());
         String expectedLatitudes = coordinates(provinces, true);
         String expectedLongitudes = coordinates(provinces, false);
         String responseBody = responseArray(provinces, false);
@@ -53,8 +56,8 @@ class AllProvincesMockApiTest {
         List<OpenMeteoResponse> responses = client.fetchCurrentWeather(provinces);
 
         assertThat(responses).hasSize(81);
-        assertThat(responses).allSatisfy(response ->
-                assertThat(response.getCurrent().getTime()).isEqualTo(WEATHER_TIME));
+        assertThat(responses)
+                .allSatisfy(response -> assertThat(response.getCurrent().getTime()).isEqualTo(WEATHER_TIME));
         printJsonResponses("CURRENT WEATHER - MOCK JSON", provinces, responses);
         server.verify();
     }
@@ -64,7 +67,7 @@ class AllProvincesMockApiTest {
         List<Province> provinces = loadProvinces();
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        OpenMeteoClient client = new OpenMeteoClient(builder);
+        OpenMeteoClient client = new OpenMeteoClient(builder, new SimpleMeterRegistry());
         String expectedLatitudes = coordinates(provinces, true);
         String expectedLongitudes = coordinates(provinces, false);
         String responseBody = responseArray(provinces, true);
@@ -84,8 +87,8 @@ class AllProvincesMockApiTest {
         List<OpenMeteoResponse> responses = client.fetchForecastForRun(provinces, RUN);
 
         assertThat(responses).hasSize(81);
-        assertThat(responses).allSatisfy(response ->
-                assertThat(response.getHourly().getTime()).containsExactly(WEATHER_TIME));
+        assertThat(responses)
+                .allSatisfy(response -> assertThat(response.getHourly().getTime()).containsExactly(WEATHER_TIME));
         printJsonResponses("ICON-EU FORECAST - MOCK JSON", provinces, responses);
         server.verify();
     }
@@ -117,15 +120,15 @@ class AllProvincesMockApiTest {
         double windSpeed = 3.0 + plate % 14;
         return String.format(Locale.ROOT,
                 "{\"latitude\":%s,\"longitude\":%s,\"elevation\":%d," +
-                "\"generationtime_ms\":1.2,\"utc_offset_seconds\":10800," +
-                "\"timezone\":\"Europe/Istanbul\",\"timezone_abbreviation\":\"GMT+3\"," +
-                "\"current\":{\"time\":\"%s\",\"interval\":900," +
-                "\"temperature_2m\":%.1f,\"relative_humidity_2m\":%.1f," +
-                "\"apparent_temperature\":%.1f,\"precipitation\":0.0,\"rain\":0.0," +
-                "\"snowfall\":0.0,\"weather_code\":%d,\"cloud_cover\":%d," +
-                "\"pressure_msl\":%.1f,\"wind_speed_10m\":%.1f," +
-                "\"wind_direction_10m\":%d,\"wind_gusts_10m\":%.1f}," +
-                "\"current_units\":{\"temperature_2m\":\"°C\",\"relative_humidity_2m\":\"%%\"}}",
+                        "\"generationtime_ms\":1.2,\"utc_offset_seconds\":10800," +
+                        "\"timezone\":\"Europe/Istanbul\",\"timezone_abbreviation\":\"GMT+3\"," +
+                        "\"current\":{\"time\":\"%s\",\"interval\":900," +
+                        "\"temperature_2m\":%.1f,\"relative_humidity_2m\":%.1f," +
+                        "\"apparent_temperature\":%.1f,\"precipitation\":0.0,\"rain\":0.0," +
+                        "\"snowfall\":0.0,\"weather_code\":%d,\"cloud_cover\":%d," +
+                        "\"pressure_msl\":%.1f,\"wind_speed_10m\":%.1f," +
+                        "\"wind_direction_10m\":%d,\"wind_gusts_10m\":%.1f}," +
+                        "\"current_units\":{\"temperature_2m\":\"°C\",\"relative_humidity_2m\":\"%%\"}}",
                 province.getLatitude(), province.getLongitude(), 100 + plate, WEATHER_TIME,
                 temperature, humidity, temperature - 1.0, plate % 4, (plate * 7) % 100,
                 1000.0 + plate % 25, windSpeed, (plate * 13) % 360, windSpeed + 4.0);
@@ -138,22 +141,22 @@ class AllProvincesMockApiTest {
         double windSpeed = 2.0 + plate % 15;
         return String.format(Locale.ROOT,
                 "{\"latitude\":%s,\"longitude\":%s,\"elevation\":%d," +
-                "\"generationtime_ms\":1.2,\"utc_offset_seconds\":10800," +
-                "\"timezone\":\"Europe/Istanbul\",\"timezone_abbreviation\":\"GMT+3\"," +
-                "\"hourly\":{\"time\":[\"%s\"],\"temperature_2m\":[%.1f]," +
-                "\"relative_humidity_2m\":[%.1f],\"apparent_temperature\":[%.1f]," +
-                "\"precipitation\":[0.0],\"rain\":[0.0],\"snowfall\":[0.0]," +
-                "\"weather_code\":[%d],\"cloud_cover\":[%d],\"pressure_msl\":[%.1f]," +
-                "\"wind_speed_10m\":[%.1f],\"wind_direction_10m\":[%d]," +
-                "\"wind_gusts_10m\":[%.1f]}," +
-                "\"hourly_units\":{\"temperature_2m\":\"°C\"}}",
+                        "\"generationtime_ms\":1.2,\"utc_offset_seconds\":10800," +
+                        "\"timezone\":\"Europe/Istanbul\",\"timezone_abbreviation\":\"GMT+3\"," +
+                        "\"hourly\":{\"time\":[\"%s\"],\"temperature_2m\":[%.1f]," +
+                        "\"relative_humidity_2m\":[%.1f],\"apparent_temperature\":[%.1f]," +
+                        "\"precipitation\":[0.0],\"rain\":[0.0],\"snowfall\":[0.0]," +
+                        "\"weather_code\":[%d],\"cloud_cover\":[%d],\"pressure_msl\":[%.1f]," +
+                        "\"wind_speed_10m\":[%.1f],\"wind_direction_10m\":[%d]," +
+                        "\"wind_gusts_10m\":[%.1f]}," +
+                        "\"hourly_units\":{\"temperature_2m\":\"°C\"}}",
                 province.getLatitude(), province.getLongitude(), 100 + plate, WEATHER_TIME,
                 temperature, humidity, temperature - 1.0, plate % 4, (plate * 7) % 100,
                 1000.0 + plate % 25, windSpeed, (plate * 13) % 360, windSpeed + 4.0);
     }
 
     private void printJsonResponses(String title, List<Province> provinces,
-                                    List<OpenMeteoResponse> responses) throws Exception {
+            List<OpenMeteoResponse> responses) throws Exception {
         System.out.println("\n========== " + title + " (81 PROVINCES) ==========");
         System.out.println("WARNING: These are generated mock values, not live Open-Meteo data.");
         for (int i = 0; i < responses.size(); i++) {

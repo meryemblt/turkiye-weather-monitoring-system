@@ -7,6 +7,8 @@ import com.example.weatherpersistence.model.StaleFetchingRun;
 import com.example.weatherpersistence.repository.ModelRunIngestionRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,7 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class ModelRunFetchDispatchServiceTest {
 
     private static final long STALE_TIMEOUT_MS = 900_000L;
@@ -140,6 +142,25 @@ class ModelRunFetchDispatchServiceTest {
         verify(repository, never()).failStaleFetchingRun(any(), any(), anyString(), any());
         verify(repository, never()).failExhaustedFetchingRun(any(), any(), anyString());
         verifyNoInteractions(publisher);
+    }
+
+    @Test
+    void logsStaleRecoveryDatabaseFailureWithRequestAndRunIdentifiers(CapturedOutput output) {
+        Instant runTime = Instant.parse("2026-12-16T06:00:00Z");
+        UUID requestId = UUID.randomUUID();
+        StaleFetchingRun staleRun = new StaleFetchingRun(runTime, requestId, 2, 10, 81);
+        when(repository.findStaleFetchingRuns(any(Instant.class), eq(10))).thenReturn(List.of(staleRun));
+        when(repository.recoverStaleFetchingRun(
+                eq(runTime), eq(requestId), any(Instant.class), anyString(), any(Instant.class)))
+                .thenThrow(new IllegalStateException("database unavailable"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service().dispatchReadyRuns(10));
+
+        org.assertj.core.api.Assertions.assertThat(output.getOut())
+                .contains("Failed to recover stale model run")
+                .contains("Request ID: " + requestId)
+                .contains("Run: " + runTime);
     }
 
     @Test

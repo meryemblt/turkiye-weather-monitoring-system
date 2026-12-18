@@ -9,6 +9,11 @@ import com.example.weatherpersistence.dto.WeatherRecord;
 import com.example.weatherpersistence.repository.WeatherObservationRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,12 +24,13 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class WeatherMessageConsumerTest {
 
     @Mock
@@ -58,6 +64,41 @@ class WeatherMessageConsumerTest {
         verify(repository).saveForecast(event);
         verify(repository, never()).saveCurrent(org.mockito.ArgumentMatchers.any());
         verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void forecastPersistenceLogIncludesEventRequestRunAndProvince(CapturedOutput output) {
+        ForecastWeatherEvent event = forecastEvent();
+        when(repository.saveForecast(event)).thenReturn(true);
+        Logger logger = (Logger) LoggerFactory.getLogger(ForecastWeatherMessageConsumer.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
+
+        try {
+            forecastConsumer.consume(event);
+        } finally {
+            logger.setLevel(previousLevel);
+        }
+
+        assertThat(output.getOut()).contains("Forecast weather event saved")
+                .contains("Event ID: " + event.eventId())
+                .contains("Request ID: " + event.requestId())
+                .contains("Run: " + event.runInitialisationTime())
+                .contains("Province: Ankara");
+    }
+
+    @Test
+    void forecastDatabaseFailureLogIncludesCorrelationIdentifiers(CapturedOutput output) {
+        ForecastWeatherEvent event = forecastEvent();
+        when(repository.saveForecast(event)).thenThrow(new IllegalStateException("database unavailable"));
+
+        assertThrows(IllegalStateException.class, () -> forecastConsumer.consume(event));
+
+        assertThat(output.getOut()).contains("Failed to persist forecast weather event")
+                .contains("Event ID: " + event.eventId())
+                .contains("Request ID: " + event.requestId())
+                .contains("Run: " + event.runInitialisationTime())
+                .contains("Province: Ankara");
     }
 
     @Test

@@ -1,20 +1,14 @@
 
-/*Bu sınıfın görevleri:
-- Belirli aralıklarla metadata kontrolü yapmak.
-- Yeni model run tespit etmek.
-- ModelRunDiscoveredEvent oluşturmak.
-- RabbitMQ üzerinden mesajı göndermek.
-- Başarılı gönderimden sonra son keşfedilen run zamanını güncellemek.*/
-
 package com.example.weathercollector.monitor;
 
 import com.example.weathercollector.messaging.dto.ModelRunDiscoveredEvent;
 import com.example.weathercollector.messaging.publisher.ModelRunEventPublisher;
 import com.example.weathercollector.model.ModelRunCandidate;
-
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -33,47 +27,83 @@ public class IconEuModelRunScheduler {
 
     private final AtomicReference<Instant> lastDiscoveredRun = new AtomicReference<>();
 
+    private final Counter metadataSuccessCounter;
+    private final Counter metadataFailureCounter;
+    private final Counter discoveredCounter;
+    private final Counter publishFailureCounter;
+    private final Timer metadataCheckDuration;
+    private final MeterRegistry meterRegistry;
+
     public IconEuModelRunScheduler(
             IconEuModelRunDetectionService detectionService,
-            ModelRunEventPublisher eventPublisher) {
+            ModelRunEventPublisher eventPublisher,
+            MeterRegistry meterRegistry) {
 
         this.detectionService = detectionService;
         this.eventPublisher = eventPublisher;
+        this.meterRegistry = meterRegistry;
+        this.metadataSuccessCounter = Counter.builder("weather.model_run.metadata.success")
+                .description("Successful ICON-EU metadata checks")
+                .register(meterRegistry);
+
+        this.metadataFailureCounter = Counter.builder("weather.model_run.metadata.failure")
+                .description("Failed ICON-EU metadata checks")
+                .register(meterRegistry);
+
+        this.discoveredCounter = Counter.builder("weather.model_run.discovered")
+                .description("Detected ICON-EU model runs")
+                .register(meterRegistry);
+
+        this.publishFailureCounter = Counter.builder("weather.model_run.publish.failure")
+                .description("Failed model run event publications")
+                .register(meterRegistry);
+
+        this.metadataCheckDuration = Timer.builder("weather.model_run.metadata.duration")
+                .description("ICON-EU metadata check duration")
+                .register(meterRegistry);
     }
 
-    // check every 5 minutes initialDelay:10 seconds
     @Scheduled(fixedDelayString = "${weather.icon-eu.metadata-check-interval-ms:300000}", initialDelayString = "${weather.icon-eu.metadata-initial-delay-ms:10000}")
     public void checkForNewModelRun() {
+        Optional<ModelRunCandidate> candidate;
+        Timer.Sample sample = Timer.start(meterRegistry);
+
         try {
-            // 1. Check for a new ICON-EU model run
-            Optional<ModelRunCandidate> candidate = detectionService.checkForNewRun(
-                    lastDiscoveredRun.get());
+            candidate = detectionService.checkForNewRun(lastDiscoveredRun.get());
+            metadataSuccessCounter.increment();
+        } catch (Exception ex) {
+            metadataFailureCounter.increment();
+            log.error("Failed to check ICON-EU metadata.", ex);
+            return;
+        } finally {
+            sample.stop(metadataCheckDuration);
+        }
 
-            if (candidate.isEmpty()) {
-                log.debug("No new ICON-EU model run discovered.");
-                return;
-            }
+        if (candidate.isEmpty()) {
+            log.debug("No new ICON-EU model run discovered.");
+            return;
+        }
 
-            ModelRunCandidate run = candidate.get();
+        ModelRunCandidate run = candidate.get();
+        UUID eventId = UUID.randomUUID();
 
-            // 2. Create model run event
+        discoveredCounter.increment();
+
+        try {
             ModelRunDiscoveredEvent event = new ModelRunDiscoveredEvent(
-                    UUID.randomUUID(),
+                    eventId,
                     run.runInitialisationTime(),
                     run.availableAt(),
                     run.safeToFetchAt());
 
-            // 3. Publish event to RabbitMQ
             eventPublisher.publish(event);
-
-            // 4. Update last discovered run after successful publishing
             lastDiscoveredRun.set(run.runInitialisationTime());
 
-            log.info("New ICON-EU model run discovered and published. Run: {}", run.runInitialisationTime());
-
         } catch (Exception ex) {
-
-            log.error("Failed to check or publish ICON-EU model run.", ex);
+            publishFailureCounter.increment();
+            log.error("Failed to publish ICON-EU model run event. Event ID: {}, Run: {}",
+                    eventId, run.runInitialisationTime(), ex);
         }
     }
+
 }

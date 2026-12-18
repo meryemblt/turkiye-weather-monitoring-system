@@ -16,6 +16,13 @@ import java.util.stream.Collectors;
 
 import com.example.weathercollector.dto.IconEuMetadataDto;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
+import java.util.function.Supplier;
+
 @Component
 public class OpenMeteoClient {
 
@@ -38,21 +45,24 @@ public class OpenMeteoClient {
 
         private static final String CURRENT_WEATHER_VARIABLES = WEATHER_VARIABLES;
 
-        private static final DateTimeFormatter RUN_FORMATTER =
-                        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm").withZone(ZoneOffset.UTC);
+        private static final DateTimeFormatter RUN_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
+                        .withZone(ZoneOffset.UTC);
 
         private final RestClient restClient;
         private final RestClient singleRunsRestClient;
 
         private static final String ICON_EU_METADATA_PATH = "/data/dwd_icon_eu_native/static/meta.json";
 
-        public OpenMeteoClient(RestClient.Builder restClientBuilder) {
+        private final MeterRegistry meterRegistry;
+
+        public OpenMeteoClient(RestClient.Builder restClientBuilder, MeterRegistry meterRegistry) {
                 this.restClient = restClientBuilder
                                 .baseUrl(BASE_URL)
                                 .build();
                 this.singleRunsRestClient = restClientBuilder
                                 .baseUrl(SINGLE_RUNS_BASE_URL)
                                 .build();
+                this.meterRegistry = meterRegistry;
         }
 
         public List<OpenMeteoResponse> fetchCurrentWeather(List<Province> provinces) {
@@ -68,42 +78,46 @@ public class OpenMeteoClient {
                                 .map(p -> String.valueOf(p.getLongitude()))
                                 .collect(Collectors.joining(","));
 
-                List<OpenMeteoResponse> responses = restClient.get()
-                                .uri(uriBuilder -> uriBuilder
-                                                .path("/v1/forecast")
-                                                .queryParam("latitude", latitudes)
-                                                .queryParam("longitude", longitudes)
-                                                .queryParam("models", "dwd_icon_eu")
-                                                .queryParam("current", CURRENT_WEATHER_VARIABLES)
-                                                .queryParam("temperature_unit", "celsius")
-                                                .queryParam("wind_speed_unit", "kmh")
-                                                .queryParam("precipitation_unit", "mm")
-                                                .queryParam("timezone", "Europe/Istanbul")
-                                                .build())
-                                .retrieve()
-                                .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
-                                });
+                return executeWithMetrics("current_weather", () -> {
+                        List<OpenMeteoResponse> responses = restClient.get()
+                                        .uri(uriBuilder -> uriBuilder
+                                                        .path("/v1/forecast")
+                                                        .queryParam("latitude", latitudes)
+                                                        .queryParam("longitude", longitudes)
+                                                        .queryParam("models", "dwd_icon_eu")
+                                                        .queryParam("current", CURRENT_WEATHER_VARIABLES)
+                                                        .queryParam("temperature_unit", "celsius")
+                                                        .queryParam("wind_speed_unit", "kmh")
+                                                        .queryParam("precipitation_unit", "mm")
+                                                        .queryParam("timezone", "Europe/Istanbul")
+                                                        .build())
+                                        .retrieve()
+                                        .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
+                                        });
 
-                if (responses == null || responses.size() != provinces.size()) {
-                        throw new IllegalStateException("API response count does not match request count. "
-                                        + "Requested: " + provinces.size() + ", Received: "
-                                        + (responses == null ? 0 : responses.size()));
-                }
-
-                for (int i = 0; i < responses.size(); i++) {
-                        OpenMeteoResponse response = responses.get(i);
-                        if (response == null || response.getCurrent() == null
-                                        || response.getCurrent().getTime() == null) {
-                                throw new IllegalStateException("Current weather data is missing for "
-                                                + provinces.get(i).getName());
+                        if (responses == null || responses.size() != provinces.size()) {
+                                throw new IllegalStateException("API response count does not match request count. "
+                                                + "Requested: " + provinces.size() + ", Received: "
+                                                + (responses == null ? 0 : responses.size()));
                         }
-                }
-                return responses;
+
+                        for (int i = 0; i < responses.size(); i++) {
+                                OpenMeteoResponse response = responses.get(i);
+                                if (response == null || response.getCurrent() == null
+                                                || response.getCurrent().getTime() == null) {
+                                        throw new IllegalStateException("Current weather data is missing for "
+                                                        + provinces.get(i).getName());
+                                }
+                        }
+
+                        return responses;
+                });
         }
 
         public List<OpenMeteoResponse> fetchForecastForRun(
                         List<Province> provinces,
                         Instant runInitialisationTime) {
+
                 if (provinces == null || provinces.isEmpty()) {
                         throw new IllegalArgumentException("Province list cannot be empty.");
                 }
@@ -114,39 +128,44 @@ public class OpenMeteoClient {
                 String latitudes = provinces.stream()
                                 .map(p -> String.valueOf(p.getLatitude()))
                                 .collect(Collectors.joining(","));
+
                 String longitudes = provinces.stream()
                                 .map(p -> String.valueOf(p.getLongitude()))
                                 .collect(Collectors.joining(","));
+
                 String run = RUN_FORMATTER.format(runInitialisationTime);
 
-                List<OpenMeteoResponse> responses = singleRunsRestClient.get()
-                                .uri(uriBuilder -> uriBuilder
-                                                .path("/v1/forecast")
-                                                .queryParam("latitude", latitudes)
-                                                .queryParam("longitude", longitudes)
-                                                .queryParam("models", "dwd_icon_eu")
-                                                .queryParam("run", run)
-                                                .queryParam("hourly", WEATHER_VARIABLES)
-                                                .queryParam("forecast_hours", 24)
-                                                .queryParam("temperature_unit", "celsius")
-                                                .queryParam("wind_speed_unit", "kmh")
-                                                .queryParam("precipitation_unit", "mm")
-                                                .queryParam("timezone", "Europe/Istanbul")
-                                                .build())
-                                .retrieve()
-                                .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
-                                });
+                return executeWithMetrics("forecast", () -> {
+                        List<OpenMeteoResponse> responses = singleRunsRestClient.get()
+                                        .uri(uriBuilder -> uriBuilder
+                                                        .path("/v1/forecast")
+                                                        .queryParam("latitude", latitudes)
+                                                        .queryParam("longitude", longitudes)
+                                                        .queryParam("models", "dwd_icon_eu")
+                                                        .queryParam("run", run)
+                                                        .queryParam("hourly", WEATHER_VARIABLES)
+                                                        .queryParam("forecast_hours", 24)
+                                                        .queryParam("temperature_unit", "celsius")
+                                                        .queryParam("wind_speed_unit", "kmh")
+                                                        .queryParam("precipitation_unit", "mm")
+                                                        .queryParam("timezone", "Europe/Istanbul")
+                                                        .build())
+                                        .retrieve()
+                                        .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
+                                        });
 
-                if (responses == null || responses.size() != provinces.size()) {
-                        throw new IllegalStateException("API response count does not match request count. "
-                                        + "Requested: " + provinces.size() + ", Received: "
-                                        + (responses == null ? 0 : responses.size()));
-                }
+                        if (responses == null || responses.size() != provinces.size()) {
+                                throw new IllegalStateException("API response count does not match request count. "
+                                                + "Requested: " + provinces.size() + ", Received: "
+                                                + (responses == null ? 0 : responses.size()));
+                        }
 
-                for (int i = 0; i < responses.size(); i++) {
-                        validateHourlyResponse(responses.get(i), provinces.get(i));
-                }
-                return responses;
+                        for (int i = 0; i < responses.size(); i++) {
+                                validateHourlyResponse(responses.get(i), provinces.get(i));
+                        }
+
+                        return responses;
+                });
         }
 
         private void validateHourlyResponse(OpenMeteoResponse response, Province province) {
@@ -179,15 +198,66 @@ public class OpenMeteoClient {
         }
 
         public IconEuMetadataDto fetchIconEuMetadata() {
+                return executeWithMetrics("metadata", () -> {
+                        IconEuMetadataDto metadata = restClient.get()
+                                        .uri(ICON_EU_METADATA_PATH)
+                                        .retrieve()
+                                        .body(IconEuMetadataDto.class);
 
-                IconEuMetadataDto metadata = restClient.get()
-                                .uri(ICON_EU_METADATA_PATH)
-                                .retrieve()
-                                .body(IconEuMetadataDto.class);
+                        if (metadata == null) {
+                                throw new IllegalStateException("ICON-EU metadata response is empty.");
+                        }
 
-                if (metadata == null) {
-                        throw new IllegalStateException("ICON-EU metadata response is empty.");
+                        return metadata;
+                });
+        }
+
+        private <T> T executeWithMetrics(String operation, Supplier<T> request) {
+                Timer.Sample sample = Timer.start(meterRegistry);
+
+                try {
+                        T result = request.get();
+
+                        Counter.builder("openmeteo.api.requests")
+                                        .tag("operation", operation)
+                                        .tag("outcome", "success")
+                                        .register(meterRegistry)
+                                        .increment();
+
+                        return result;
+
+                } catch (RuntimeException ex) {
+                        Counter.builder("openmeteo.api.requests")
+                                        .tag("operation", operation)
+                                        .tag("outcome", "failure")
+                                        .register(meterRegistry)
+                                        .increment();
+
+                        String category = "processing_error";
+                        String status = "none";
+
+                        if (ex instanceof RestClientResponseException responseException) {
+                                category = "http";
+                                status = String.valueOf(responseException.getStatusCode().value());
+                        } else if (ex instanceof ResourceAccessException) {
+                                category = "network";
+                        } else if (ex instanceof IllegalStateException) {
+                                category = "invalid_response";
+                        }
+
+                        Counter.builder("openmeteo.api.request.failures")
+                                        .tag("operation", operation)
+                                        .tag("category", category)
+                                        .tag("status", status)
+                                        .register(meterRegistry)
+                                        .increment();
+
+                        throw ex;
+
+                } finally {
+                        sample.stop(Timer.builder("openmeteo.api.request.duration")
+                                        .tag("operation", operation)
+                                        .register(meterRegistry));
                 }
-                return metadata;
         }
 }

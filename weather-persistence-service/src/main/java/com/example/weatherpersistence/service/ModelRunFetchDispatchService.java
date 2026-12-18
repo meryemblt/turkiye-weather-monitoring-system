@@ -40,15 +40,28 @@ public class ModelRunFetchDispatchService {
         Instant now = Instant.now();
         recoverStaleFetchingRuns(now, batchSize);
 
-        List<ReadyModelRun> readyRuns = repository.findRunsReadyForFetching(Instant.now(), batchSize);
+        List<ReadyModelRun> readyRuns;
+        try {
+            readyRuns = repository.findRunsReadyForFetching(Instant.now(), batchSize);
+        } catch (RuntimeException exception) {
+            log.error("Failed to query model runs ready for fetching. Batch size: {}", batchSize, exception);
+            throw exception;
+        }
 
         for (ReadyModelRun run : readyRuns) {
             Instant claimTime = Instant.now();
             UUID requestId = UUID.randomUUID();
-            boolean claimed = repository.claimRunForFetching(
-                    run.runInitialisationTime(), claimTime, requestId);
+            boolean claimed;
+            try {
+                claimed = repository.claimRunForFetching(run.runInitialisationTime(), claimTime, requestId);
+            } catch (RuntimeException exception) {
+                log.error("Failed to claim model run for fetching. Request ID: {}, Run: {}",
+                        requestId, run.runInitialisationTime(), exception);
+                throw exception;
+            }
             if (!claimed) {
-                log.debug("Model run claim lost; skipping dispatch. Run: {}", run.runInitialisationTime());
+                log.debug("Model run claim lost; skipping dispatch. Request ID: {}, Run: {}",
+                        requestId, run.runInitialisationTime());
                 continue;
             }
 
@@ -56,8 +69,6 @@ public class ModelRunFetchDispatchService {
                     requestId, run.runInitialisationTime(), Instant.now());
             try {
                 publisher.publish(request);
-                log.info("Model run fetch request confirmed. Request ID: {}, Run: {}",
-                        request.requestId(), request.runInitialisationTime());
             } catch (RuntimeException publishError) {
                 schedulePublishRetry(run, requestId, publishError);
             }
@@ -66,38 +77,57 @@ public class ModelRunFetchDispatchService {
 
     private void recoverStaleFetchingRuns(Instant now, int batchSize) {
         Instant staleBefore = now.minusMillis(staleFetchingTimeoutMs);
-        List<StaleFetchingRun> staleRuns = repository.findStaleFetchingRuns(staleBefore, batchSize);
+        List<StaleFetchingRun> staleRuns;
+        try {
+            staleRuns = repository.findStaleFetchingRuns(staleBefore, batchSize);
+        } catch (RuntimeException exception) {
+            log.error("Failed to query stale FETCHING model runs. Batch size: {}, Stale before: {}",
+                    batchSize, staleBefore, exception);
+            throw exception;
+        }
 
         for (StaleFetchingRun run : staleRuns) {
+            try {
+                recoverStaleFetchingRun(run, now, staleBefore);
+            } catch (RuntimeException exception) {
+                log.error("Failed to recover stale model run. Request ID: {}, Run: {}",
+                        run.requestId(), run.runInitialisationTime(), exception);
+                throw exception;
+            }
+        }
+    }
+
+    private void recoverStaleFetchingRun(StaleFetchingRun run, Instant now, Instant staleBefore) {
             if (run.requestId() == null) {
                 log.warn("Skipping stale FETCHING model run with null active_request_id. Run: {}",
                         run.runInitialisationTime());
-                continue;
+                return;
             }
 
             if (run.persistedProvinceCount() == run.expectedProvinceCount()) {
                 boolean finalized = repository.finalizeStaleFetchingRun(
                         run.runInitialisationTime(), run.requestId(), staleBefore);
                 if (finalized) {
-                    log.info("Stale FETCHING model run finalized as PERSISTED. Run: {}",
-                            run.runInitialisationTime());
+                    log.info("Model run recovery outcome=PERSISTED. Request ID: {}, Run: {}",
+                            run.requestId(), run.runInitialisationTime());
                 } else {
-                    log.debug("Stale finalization CAS lost; skipping. Run: {}",
-                            run.runInitialisationTime());
+                    log.debug("Stale finalization CAS lost; skipping. Request ID: {}, Run: {}",
+                            run.requestId(), run.runInitialisationTime());
                 }
-                continue;
+                return;
             }
 
             if (ModelRunRetryPolicy.isFailedAttemptLimitReached(run.attemptCount())) {
                 boolean failed = repository.failStaleFetchingRun(
                         run.runInitialisationTime(), run.requestId(), STALE_EXHAUSTED_ERROR, staleBefore);
                 if (failed) {
-                    log.warn("Stale FETCHING model run marked FAILED after reaching maximum failed attempts. Run: {}",
-                            run.runInitialisationTime());
+                    log.warn("Model run recovery outcome=FAILED after maximum attempts. Request ID: {}, Run: {}, Attempts: {}",
+                            run.requestId(), run.runInitialisationTime(), run.attemptCount() + 1);
                 } else {
-                    log.debug("Stale failure CAS lost; skipping. Run: {}", run.runInitialisationTime());
+                    log.debug("Stale failure CAS lost; skipping. Request ID: {}, Run: {}",
+                            run.requestId(), run.runInitialisationTime());
                 }
-                continue;
+                return;
             }
 
             Instant nextRetryAt = now.plus(ModelRunRetryPolicy.retryDelay(run.attemptCount()));
@@ -105,12 +135,12 @@ public class ModelRunFetchDispatchService {
                     run.runInitialisationTime(), run.requestId(), nextRetryAt,
                     STALE_RECOVERY_ERROR, staleBefore);
             if (recovered) {
-                log.warn("Stale FETCHING model run retry scheduled at {}. Run: {}, Attempts: {}",
-                        nextRetryAt, run.runInitialisationTime(), run.attemptCount() + 1);
+                log.warn("Model run recovery outcome=RETRY_WAIT. Request ID: {}, Run: {}, Attempts: {}, Next retry: {}",
+                        run.requestId(), run.runInitialisationTime(), run.attemptCount() + 1, nextRetryAt);
             } else {
-                log.debug("Stale recovery CAS lost; skipping. Run: {}", run.runInitialisationTime());
+                log.debug("Stale recovery CAS lost; skipping. Request ID: {}, Run: {}",
+                        run.requestId(), run.runInitialisationTime());
             }
-        }
     }
 
     private void schedulePublishRetry(ReadyModelRun run, UUID requestId, RuntimeException publishError) {
@@ -123,11 +153,11 @@ public class ModelRunFetchDispatchService {
                 boolean failed = repository.failExhaustedFetchingRun(
                         run.runInitialisationTime(), requestId, errorMessage);
                 if (failed) {
-                    log.warn("Model run fetch request failed; maximum failed attempts reached; marked FAILED. Run: {}, Error: {}",
-                            run.runInitialisationTime(), errorMessage);
+                    log.warn("Model run outcome=FAILED after maximum publish attempts. Request ID: {}, Run: {}, Error: {}",
+                            requestId, run.runInitialisationTime(), errorMessage);
                 } else {
-                    log.error("Could not mark model run FAILED after exhausted attempts. Run: {}, Error: {}",
-                            run.runInitialisationTime(), errorMessage);
+                    log.error("Could not persist model run outcome=FAILED. Request ID: {}, Run: {}, Error: {}",
+                            requestId, run.runInitialisationTime(), errorMessage);
                 }
                 return;
             }
@@ -136,15 +166,15 @@ public class ModelRunFetchDispatchService {
             boolean scheduled = repository.scheduleRetry(
                     run.runInitialisationTime(), requestId, nextRetryAt, errorMessage);
             if (scheduled) {
-                log.warn("Model run fetch request failed; retry scheduled at {}. Run: {}, Error: {}",
-                        nextRetryAt, run.runInitialisationTime(), errorMessage);
+                log.warn("Model run outcome=RETRY_WAIT after publish failure. Request ID: {}, Run: {}, Next retry: {}, Error: {}",
+                        requestId, run.runInitialisationTime(), nextRetryAt, errorMessage);
             } else {
-                log.error("Could not schedule model run fetch retry. Run: {}, Error: {}",
-                        run.runInitialisationTime(), errorMessage);
+                log.error("Could not persist model run outcome=RETRY_WAIT. Request ID: {}, Run: {}, Error: {}",
+                        requestId, run.runInitialisationTime(), errorMessage);
             }
         } catch (RuntimeException retryError) {
-            log.error("Failed to persist model run fetch retry. Run: {}",
-                    run.runInitialisationTime(), retryError);
+            log.error("Failed to persist model run retry outcome. Request ID: {}, Run: {}",
+                    requestId, run.runInitialisationTime(), retryError);
         }
     }
 

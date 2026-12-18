@@ -23,9 +23,16 @@ public class CurrentWeatherMessageConsumer {
     public void consume(CurrentWeatherEvent event) {
         validate(event);
 
-        boolean saved = repository.saveCurrent(event);
+        boolean saved;
+        try {
+            saved = repository.saveCurrent(event);
+        } catch (RuntimeException exception) {
+            log.error("Failed to persist current weather event. Event ID: {}, Province: {}",
+                    event.eventId(), event.payload().province().name(), exception);
+            throw exception;
+        }
         if (saved) {
-            log.info("Current weather event saved. Event ID: {}, Province: {}",
+            log.debug("Current weather event saved. Event ID: {}, Province: {}",
                     event.eventId(), event.payload().province().name());
         } else {
             log.warn("Duplicate current weather event ignored. Event ID: {}", event.eventId());

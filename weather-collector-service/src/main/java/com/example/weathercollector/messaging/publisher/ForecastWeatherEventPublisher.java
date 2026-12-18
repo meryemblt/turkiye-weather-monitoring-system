@@ -51,8 +51,9 @@ public class ForecastWeatherEventPublisher {
                 throw new IllegalStateException("RabbitMQ rejected the forecast weather event: "
                         + confirm.getReason());
             }
-            log.info("Forecast weather event published. Event ID: {}, Run: {}",
-                    event.eventId(), event.runInitialisationTime());
+            log.debug("Forecast weather event published. Event ID: {}, Request ID: {}, Run: {}, Province: {}",
+                    event.eventId(), event.requestId(), event.runInitialisationTime(),
+                    provinceName(event));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for RabbitMQ confirmation.", ex);
@@ -60,5 +61,11 @@ public class ForecastWeatherEventPublisher {
             throw new IllegalStateException(
                     "RabbitMQ publisher confirmation failed. Event ID: " + event.eventId(), ex);
         }
+    }
+
+    private String provinceName(ForecastWeatherEvent event) {
+        return event.payload() == null || event.payload().province() == null
+                ? null
+                : event.payload().province().name();
     }
 }

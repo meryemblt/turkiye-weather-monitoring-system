@@ -51,7 +51,7 @@ public class CurrentWeatherEventPublisher {
                 throw new IllegalStateException("RabbitMQ rejected the current weather event: "
                         + confirm.getReason());
             }
-            log.info("Current weather event published. Event ID: {}", event.eventId());
+            log.debug("Current weather event published. Event ID: {}", event.eventId());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for RabbitMQ confirmation.", ex);

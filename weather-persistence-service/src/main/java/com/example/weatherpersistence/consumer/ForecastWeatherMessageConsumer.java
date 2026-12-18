@@ -23,12 +23,23 @@ public class ForecastWeatherMessageConsumer {
     public void consume(ForecastWeatherEvent event) {
         validate(event);
 
-        boolean saved = repository.saveForecast(event);
+        boolean saved;
+        try {
+            saved = repository.saveForecast(event);
+        } catch (RuntimeException exception) {
+            log.error("Failed to persist forecast weather event. Event ID: {}, Request ID: {}, Run: {}, Province: {}",
+                    event.eventId(), event.requestId(), event.runInitialisationTime(),
+                    event.payload().province().name(), exception);
+            throw exception;
+        }
         if (saved) {
-            log.info("Forecast weather event saved. Event ID: {}, Province: {}, Run: {}",
-                    event.eventId(), event.payload().province().name(), event.runInitialisationTime());
+            log.debug("Forecast weather event saved. Event ID: {}, Request ID: {}, Run: {}, Province: {}",
+                    event.eventId(), event.requestId(), event.runInitialisationTime(),
+                    event.payload().province().name());
         } else {
-            log.warn("Duplicate forecast weather event ignored. Event ID: {}", event.eventId());
+            log.warn("Duplicate forecast weather event ignored. Event ID: {}, Request ID: {}, Run: {}, Province: {}",
+                    event.eventId(), event.requestId(), event.runInitialisationTime(),
+                    event.payload().province().name());
         }
     }
 
