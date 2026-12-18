@@ -24,15 +24,7 @@ public class RabbitMQConfig {
 
     public static final String WEATHER_EVENTS_EXCHANGE = "weather.events";
 
-    public static final String WEATHER_PERSISTENCE_QUEUE = "weather.persistence.queue";
-
-    private static final String WEATHER_CREATED_ROUTING_KEY = "weather.observation.created";
-
     private static final String WEATHER_DEAD_EXCHANGE = "weather.dead";
-
-    private static final String WEATHER_PERSISTENCE_DLQ = "weather.persistence.dlq";
-
-    private static final String WEATHER_FAILED_ROUTING_KEY = "weather.observation.failed";
 
     private static final String MODEL_RUN_DISCOVERED_ROUTING_KEY = "model.run.discovered";
 
@@ -88,42 +80,6 @@ public class RabbitMQConfig {
         return new DirectExchange(WEATHER_DEAD_EXCHANGE,
                 true,
                 false);
-    }
-
-    // Main Queue
-    @Bean
-    public Queue weatherPersistenceQueue() {
-        return QueueBuilder
-                .durable(WEATHER_PERSISTENCE_QUEUE)
-                .deadLetterExchange(WEATHER_DEAD_EXCHANGE)
-                .deadLetterRoutingKey(WEATHER_FAILED_ROUTING_KEY)
-                .build();
-    }
-
-    // Dead Letter Queue
-    @Bean
-    public Queue weatherPersistenceDlq() {
-        return QueueBuilder
-                .durable(WEATHER_PERSISTENCE_DLQ)
-                .build();
-    }
-
-    // Main Queue Binding
-    @Bean
-    public Binding weatherPersistenceBinding() {
-        return BindingBuilder
-                .bind(weatherPersistenceQueue())
-                .to(weatherEventsExchange())
-                .with(WEATHER_CREATED_ROUTING_KEY);
-    }
-
-    // Dead Letter Queue Binding
-    @Bean
-    public Binding weatherDeadLetterBinding() {
-        return BindingBuilder
-                .bind(weatherPersistenceDlq())
-                .to(weatherDeadExchange())
-                .with(WEATHER_FAILED_ROUTING_KEY);
     }
 
     // RabbitMQ Admin

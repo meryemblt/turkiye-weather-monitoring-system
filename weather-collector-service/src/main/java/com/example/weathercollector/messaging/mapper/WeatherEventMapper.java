@@ -8,8 +8,6 @@ import com.example.weathercollector.messaging.dto.CurrentWeatherEvent;
 import com.example.weathercollector.messaging.dto.CurrentWeatherPayload;
 import com.example.weathercollector.messaging.dto.ForecastWeatherEvent;
 import com.example.weathercollector.messaging.dto.ForecastWeatherPayload;
-import com.example.weathercollector.messaging.dto.WeatherObservationEvent;
-import com.example.weathercollector.messaging.dto.WeatherObservationPayload;
 import com.example.weathercollector.messaging.dto.WeatherRecord;
 import com.example.weathercollector.province.Province;
 
@@ -93,48 +91,6 @@ public class WeatherEventMapper {
                 payload);
     }
 
-    public WeatherObservationEvent toEvent(
-            Province province,
-            OpenMeteoResponse response) {
-
-        validateInput(province, response);
-
-        CurrentWeatherDto current = response.getCurrent();
-        HourlyWeatherDto hourly = response.getHourly();
-
-        WeatherRecord currentRecord = mapCurrentWeather(current);
-
-        List<WeatherRecord> hourlyRecords = mapHourlyWeather(hourly);
-
-        ProvinceInfo provinceInfo = provinceInfo(province);
-
-        WeatherObservationPayload payload = new WeatherObservationPayload(
-                provinceInfo,
-
-                response.getLatitude(),
-                response.getLongitude(),
-                response.getElevation(),
-                response.getGenerationtimeMs(),
-
-                response.getTimezone(),
-                response.getTimezoneAbbreviation(),
-                response.getUtcOffsetSeconds(),
-
-                currentRecord,
-                hourlyRecords,
-
-                response.getCurrentUnits(),
-                response.getHourlyUnits());
-
-        return new WeatherObservationEvent(
-                UUID.randomUUID(),
-                "weather.observation.created",
-                1,
-                Instant.now(),
-                "weather-collector-service",
-                payload);
-    }
-
     private ProvinceInfo provinceInfo(Province province) {
         return new ProvinceInfo(
                 province.getPlateCode(),
@@ -175,8 +131,7 @@ public class WeatherEventMapper {
         List<String> times = hourly.getTime();
 
         if (times == null) {
-            throw new IllegalStateException(
-                    "Hourly time list cannot be null.");
+            throw new IllegalStateException("Hourly time list cannot be null.");
         }
 
         int size = times.size();
@@ -206,29 +161,9 @@ public class WeatherEventMapper {
             String fieldName) {
 
         if (values == null || values.size() <= index) {
-            throw new IllegalStateException(
-                    "Missing hourly value: " + fieldName);
+            throw new IllegalStateException("Missing hourly value: " + fieldName);
         }
 
         return values.get(index);
-    }
-
-    private void validateInput(
-            Province province,
-            OpenMeteoResponse response) {
-
-        if (province == null || response == null) {
-            throw new IllegalArgumentException(
-                    "Province and API response cannot be null.");
-        }
-
-        if (response.getCurrent() == null
-                || response.getHourly() == null
-                || response.getTimezone() == null) {
-
-            throw new IllegalStateException(
-                    "Incomplete Open-Meteo response for "
-                            + province.getName());
-        }
     }
 }

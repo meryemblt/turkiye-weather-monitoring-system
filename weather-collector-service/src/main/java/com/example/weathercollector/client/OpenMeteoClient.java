@@ -55,54 +55,6 @@ public class OpenMeteoClient {
                                 .build();
         }
 
-        public List<OpenMeteoResponse> fetchWeather(
-                        List<Province> provinces) {
-
-                if (provinces == null || provinces.isEmpty()) {
-                        throw new IllegalArgumentException("Province list cannot be empty.");
-                }
-
-                String latitudes = provinces.stream()
-                                .map(p -> String.valueOf(p.getLatitude()))
-                                .collect(Collectors.joining(","));
-
-                String longitudes = provinces.stream()
-                                .map(p -> String.valueOf(p.getLongitude()))
-                                .collect(Collectors.joining(","));
-
-                List<OpenMeteoResponse> responses = restClient.get()
-
-                                .uri(uriBuilder -> uriBuilder
-                                                .path("/v1/forecast")
-
-                                                .queryParam("latitude", latitudes)
-                                                .queryParam("longitude", longitudes)
-
-                                                .queryParam("current", WEATHER_VARIABLES)
-                                                .queryParam("hourly", WEATHER_VARIABLES)
-
-                                                .queryParam("temperature_unit", "celsius")
-                                                .queryParam("wind_speed_unit", "kmh")
-                                                .queryParam("precipitation_unit", "mm")
-
-                                                .queryParam("timezone", "Europe/Istanbul")
-                                                .queryParam("forecast_hours", 24)
-
-                                                .build())
-
-                                .retrieve()
-                                .body(new ParameterizedTypeReference<List<OpenMeteoResponse>>() {
-                                });
-
-                if (responses == null || responses.size() != provinces.size()) {
-                        throw new IllegalStateException("API response count does not match request count. " +
-                                        "Requested: " + provinces.size() +
-                                        ", Received: " +
-                                        (responses == null ? 0 : responses.size()));
-                }
-                return responses;
-        }
-
         public List<OpenMeteoResponse> fetchCurrentWeather(List<Province> provinces) {
                 if (provinces == null || provinces.isEmpty()) {
                         throw new IllegalArgumentException("Province list cannot be empty.");
